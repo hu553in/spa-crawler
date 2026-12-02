@@ -13,22 +13,29 @@ from spa_crawler.redirects import (
 
 
 class _StatusResponse:
-    def __init__(self, status: object) -> None:
+    def __init__(self, status: object, location: str | None) -> None:
         self.status = status
+        self.headers = {"location": location} if location else {}
 
 
 class _NavRequest:
     def __init__(
-        self, url: str, *, status: object | None, redirected_from: _NavRequest | None = None
+        self,
+        url: str,
+        *,
+        status: object | None,
+        redirected_from: _NavRequest | None = None,
+        location: str | None = None,
     ) -> None:
         self.url = url
         self.redirected_from = redirected_from
         self._status = status
+        self._location = location
 
     async def response(self) -> _StatusResponse | None:
         if self._status is None:
             return None
-        return _StatusResponse(self._status)
+        return _StatusResponse(self._status, self._location)
 
 
 class _NavResponse:
@@ -42,10 +49,11 @@ def test_normalize_redirect_url_filters() -> None:
 
     assert (
         _normalize_redirect_url("https://example.com/problems/#frag", base, api_prefixes)
-        == "https://example.com/problems"
+        == "https://example.com/problems/#frag"
     )
     assert (
-        _normalize_redirect_url("https://example.com/", base, api_prefixes) == "https://example.com"
+        _normalize_redirect_url("https://example.com/", base, api_prefixes)
+        == "https://example.com/"
     )
     assert _normalize_redirect_url("https://cdn.example.com/a", base, api_prefixes) is None
     assert _normalize_redirect_url("https://example.com/api/v1", base, api_prefixes) is None
@@ -55,7 +63,7 @@ def test_normalize_redirect_url_filters() -> None:
 
 
 def test_private_helpers_edge_cases() -> None:
-    assert _relative_redirect_target(URL("foo?x=1")) == "/foo?x=1"
+    assert _relative_redirect_target("foo?x=1") == "/foo?x=1"
     html = _render_redirect_html("/a?x=1&y=2")
     assert 'window.location.replace("/a?x=1&y=2")' in html
     assert "url=/a?x=1&amp;y=2" in html
@@ -72,7 +80,9 @@ def test_write_server_redirect_rules_from_http_observations(tmp_path: Path) -> N
         min_redirect_chain_len=2,
     )
 
-    source = _NavRequest("https://example.com/", status=302)
+    source = _NavRequest(
+        "https://example.com/", status=302, location="/problems/?from=home#section"
+    )
     target = _NavRequest(
         "https://example.com/problems/?from=home", status=200, redirected_from=source
     )
@@ -83,9 +93,9 @@ def test_write_server_redirect_rules_from_http_observations(tmp_path: Path) -> N
     caddy = caddy_path.read_text(encoding="utf-8")
 
     assert caddy_path == tmp_path / "redirects.caddy"
-    assert "redir / /problems 302" in caddy
+    assert '{uri} == "/"' in caddy
+    assert '"/problems/?from=home#section" 302' in caddy
     assert "rules_written: 1" in caddy
-    assert "skipped_query_sources: 0" in caddy
 
 
 def test_write_server_redirect_rules_prefers_http_in_tie(tmp_path: Path) -> None:
@@ -106,11 +116,11 @@ def test_write_server_redirect_rules_prefers_http_in_tie(tmp_path: Path) -> None
     caddy_path = collector.write_server_redirect_rules(tmp_path, max_confidence_for_not_export=0.0)
     caddy = caddy_path.read_text(encoding="utf-8")
 
-    assert "redir / /http 301" in caddy
+    assert '"/http" 301' in caddy
     assert "/client" not in caddy
 
 
-def test_write_server_redirect_rules_skips_query_sources(tmp_path: Path) -> None:
+def test_write_server_redirect_rules_match_source_query_exactly(tmp_path: Path) -> None:
     collector = RedirectCollector(
         URL("https://example.com"),
         ["/api"],
@@ -120,15 +130,34 @@ def test_write_server_redirect_rules_skips_query_sources(tmp_path: Path) -> None
         min_redirect_chain_len=2,
     )
 
-    collector.observe_client_redirect(
-        "https://example.com/search?q=1", "https://example.com/problems"
+    source = _NavRequest(
+        "https://example.com/search%7e?q={1}`", status=301, location="/problems%7e?#"
     )
+    target = _NavRequest("https://example.com/problems%7e?", status=200, redirected_from=source)
+    asyncio.run(collector.observe_http_redirects_from_response(_NavResponse(target)))
     caddy_path = collector.write_server_redirect_rules(tmp_path, max_confidence_for_not_export=0.0)
     caddy = caddy_path.read_text(encoding="utf-8")
 
-    assert "redir /search" not in caddy
-    assert "rules_written: 0" in caddy
-    assert "skipped_query_sources: 1" in caddy
+    assert r'{uri} == "/search%7e?q=\u007b1\u007d\u0060"' in caddy
+    assert '"/problems%7e?#" 301' in caddy
+
+
+def test_write_server_redirect_rule_keeps_literal_brackets(tmp_path: Path) -> None:
+    collector = RedirectCollector(
+        URL("https://example.com"),
+        [],
+        max_query_len_for_fs_mapping=8000,
+        default_server_redirect_status=302,
+        max_confidence_for_not_export=0.5,
+        min_redirect_chain_len=2,
+    )
+    source = _NavRequest("https://example.com/list[old]", status=301, location="/list[new]")
+    target = _NavRequest("https://example.com/list[new]", status=200, redirected_from=source)
+    asyncio.run(collector.observe_http_redirects_from_response(_NavResponse(target)))
+    caddy = collector.write_server_redirect_rules(tmp_path).read_text()
+
+    assert '{uri} == "/list[old]"' in caddy
+    assert '"/list[new]" 301' in caddy
 
 
 def test_observe_http_redirects_ignores_invalid_shapes(tmp_path: Path) -> None:
@@ -229,9 +258,7 @@ def test_write_html_redirect_pages(tmp_path: Path) -> None:
     assert stats == {"created": 2, "skipped_existing": 1, "skipped_unsafe_query": 1}
 
     root_html = (tmp_path / "pages" / "index.html").read_text(encoding="utf-8")
-    query_html = (tmp_path / "pages_q" / "search" / "q=1" / "index.html").read_text(
-        encoding="utf-8"
-    )
+    query_html = (tmp_path / "pages_q/search/#/q=1/index#.html").read_text(encoding="utf-8")
     assert 'window.location.replace("/problems")' in root_html
     assert 'meta http-equiv="refresh" content="0; url=/problems"' in root_html
     assert 'window.location.replace("/problems")' in query_html
@@ -252,7 +279,8 @@ def test_client_redirect_uses_configured_default_status(tmp_path: Path) -> None:
     caddy = collector.write_server_redirect_rules(
         tmp_path, max_confidence_for_not_export=0.0
     ).read_text(encoding="utf-8")
-    assert "redir /from /to 307" in caddy
+    assert '{uri} == "/from"' in caddy
+    assert '"/to" 307' in caddy
 
 
 def test_http_chain_respects_configured_min_length(tmp_path: Path) -> None:
@@ -272,6 +300,50 @@ def test_http_chain_respects_configured_min_length(tmp_path: Path) -> None:
         tmp_path, max_confidence_for_not_export=0.0
     ).read_text(encoding="utf-8")
     assert "rules_written: 0" in caddy
+
+
+def test_http_redirect_reaches_included_page_after_client_navigation(tmp_path: Path) -> None:
+    collector = RedirectCollector(
+        URL("https://example.com"),
+        [],
+        max_query_len_for_fs_mapping=8000,
+        default_server_redirect_status=302,
+        max_confidence_for_not_export=0.5,
+        min_redirect_chain_len=2,
+        allows_url=lambda url: url.startswith("https://example.com/app"),
+    )
+    source = _NavRequest("https://example.com/app", status=307, location="/landing")
+    target = _NavRequest("https://example.com/landing", status=200, redirected_from=source)
+    asyncio.run(
+        collector.observe_http_redirects_from_response(
+            _NavResponse(target), final_url="https://example.com/app/home"
+        )
+    )
+
+    caddy = collector.write_server_redirect_rules(tmp_path).read_text()
+    assert '{uri} == "/app"' in caddy and '"/app/home" 307' in caddy
+    assert "/landing" not in caddy
+
+
+def test_collapsed_http_redirect_inherits_the_exact_fragment(tmp_path: Path) -> None:
+    collector = RedirectCollector(
+        URL("https://example.com"),
+        [],
+        max_query_len_for_fs_mapping=8000,
+        default_server_redirect_status=302,
+        max_confidence_for_not_export=0.5,
+        min_redirect_chain_len=2,
+        allows_url=lambda url: url.startswith("https://example.com/docs"),
+    )
+    first = _NavRequest("https://example.com/docs/old", status=301, location="/hop#/topic%2Fdetail")
+    hop = _NavRequest(
+        "https://example.com/hop", status=302, location="/docs/new", redirected_from=first
+    )
+    target = _NavRequest("https://example.com/docs/new", status=200, redirected_from=hop)
+    asyncio.run(collector.observe_http_redirects_from_response(_NavResponse(target)))
+    caddy = collector.write_server_redirect_rules(tmp_path).read_text()
+
+    assert '{uri} == "/docs/old"' in caddy and '"/docs/new#/topic%2Fdetail" 301' in caddy
 
 
 def test_write_html_redirect_pages_respects_configured_max_query_len(tmp_path: Path) -> None:

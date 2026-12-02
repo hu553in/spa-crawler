@@ -12,6 +12,7 @@ from spa_crawler.utils import (
     clean_absolute_http_url,
     clean_path_prefix,
     map_nonblank,
+    parse_url,
     strip_or_none,
     unique_preserve_order,
 )
@@ -57,14 +58,21 @@ def _clean_glob(v: str, *, param_hint: str) -> Glob:
     return _clean_with_param_hint(v, param_hint=param_hint, cleaner=Glob)
 
 
-def _default_include_glob(base_url: str) -> Glob:
-    """Build the default include glob for the configured base URL."""
-    return Glob(f"{base_url.rstrip('/')}/**")
+def _default_include_pattern(base_url: str) -> re.Pattern[str]:
+    """Include the base path and its descendants, with or without queries."""
+    base = re.escape(str(parse_url(base_url).with_query(None)).rstrip("/"))
+    return re.compile(rf"^{base}(?:[/?]|$)")
 
 
 def clean_base_url(v: str) -> str:
     """Validate and normalize ``--base-url``."""
-    return str(_clean_with_param_hint(v, param_hint="--base-url", cleaner=clean_absolute_http_url))
+    return str(
+        _clean_with_param_hint(
+            v,
+            param_hint="--base-url",
+            cleaner=lambda url: clean_absolute_http_url(url, drop_query=False),
+        )
+    )
 
 
 def clean_max_confidence_for_not_export(v: float) -> float:
@@ -172,11 +180,15 @@ def clean_include_exclude_links(
     ]
 
     if not include_links:
-        include_links = [_default_include_glob(base_url)]
+        include_links = [_default_include_pattern(base_url)]
     if not exclude_links:
         exclude_links = []
         if login_required:
-            exclude_links.append(re.compile(f".*{re.escape(login_path)}.*"))
+            login_url = URL(base_url).origin().with_path(login_path)
+            login_pattern = re.escape(str(login_url))
+            login_pattern = login_pattern.replace("%5B", r"(?:%5[Bb]|\[)")
+            login_pattern = login_pattern.replace("%5D", r"(?:%5[Dd]|\])")
+            exclude_links.append(re.compile(rf"^{login_pattern}(?:[/?]|$)"))
 
     return _unique_patterns_or_globs(include_links), _unique_patterns_or_globs(exclude_links)
 
@@ -187,7 +199,9 @@ def clean_additional_crawl_entrypoint_urls(base_url: str, values: list[str] | No
     urls = map_nonblank(
         values,
         lambda s: _clean_with_param_hint(
-            s, param_hint="--additional-crawl-entrypoint-url", cleaner=clean_absolute_http_url
+            s,
+            param_hint="--additional-crawl-entrypoint-url",
+            cleaner=lambda url: clean_absolute_http_url(url, drop_query=False),
         ),
     )
 

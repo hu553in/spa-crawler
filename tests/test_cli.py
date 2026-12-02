@@ -2,13 +2,14 @@ import re
 
 import pytest
 import typer
-from crawlee import Glob
 
 from spa_crawler import cli
 
 
 def test_clean_base_url() -> None:
-    assert cli.clean_base_url(" https://example.com/?x=1 ") == "https://example.com"
+    assert cli.clean_base_url(" https://example.com/?x=1 ") == "https://example.com/?x=1"
+    root_with_query = "https://example.com/?prefix=/docs/"
+    assert cli.clean_base_url(root_with_query) == root_with_query
     with pytest.raises(typer.BadParameter):
         cli.clean_base_url("not a url")
 
@@ -63,25 +64,33 @@ def test_clean_concurrency_settings_clamps() -> None:
     assert s.desired_concurrency == 5  # noqa: PLR2004
 
 
-def test_clean_include_exclude_links_defaults() -> None:
+@pytest.mark.parametrize(
+    ("path", "encoded_path"), [("/login", "/login"), ("/sign[in]", "/sign%5Bin%5D")]
+)
+def test_clean_include_exclude_links_defaults(path: str, encoded_path: str) -> None:
     include, exclude = cli.clean_include_exclude_links(
         "https://example.com",
         login_required=True,
-        login_path="/login",
+        login_path=path,
         include_links_regexes=None,
         exclude_links_regexes=None,
         include_links_globs=None,
         exclude_links_globs=None,
     )
-    assert include and isinstance(include[0], Glob)
-    assert include[0].glob == "https://example.com/**"
-    patterns = [p.pattern for p in exclude if isinstance(p, re.Pattern)]
-    assert patterns == [".*/login.*"]
+    assert isinstance(include[0], re.Pattern)
+    assert include[0].match("https://example.com")
+    assert include[0].match("https://example.com/a")
+    assert not include[0].match("https://example.com.evil/a")
+    assert isinstance(exclude[0], re.Pattern)
+    assert exclude[0].match(f"https://example.com{path}?from=home")
+    assert exclude[0].match(f"https://example.com{encoded_path}/step2")
+    assert not exclude[0].match(f"https://example.com{path}-help")
 
 
-def test_clean_include_exclude_links_defaults_no_double_slash_for_path_base() -> None:
+@pytest.mark.parametrize("base_path", ["/app", "/a%2fb"])
+def test_clean_include_exclude_links_defaults_for_path_base(base_path: str) -> None:
     include, exclude = cli.clean_include_exclude_links(
-        "https://example.com/app/",
+        f"https://example.com{base_path}/",
         login_required=False,
         login_path="/login",
         include_links_regexes=None,
@@ -89,8 +98,10 @@ def test_clean_include_exclude_links_defaults_no_double_slash_for_path_base() ->
         include_links_globs=None,
         exclude_links_globs=None,
     )
-    assert include and isinstance(include[0], Glob)
-    assert include[0].glob == "https://example.com/app/**"
+    assert isinstance(include[0], re.Pattern)
+    assert include[0].match(f"https://example.com{base_path}?tab=2")
+    assert include[0].match(f"https://example.com{base_path}/docs")
+    assert not include[0].match(f"https://example.com{base_path}-other")
     assert exclude == []
 
 
@@ -137,10 +148,17 @@ def test_clean_include_exclude_links_bad_exclude_regex_is_cli_error() -> None:
 
 
 def test_clean_additional_crawl_entrypoint_urls() -> None:
-    values = ["https://example.com/a/", " https://example.com/a/ ", "https://example.com/b", "   "]
+    values = [
+        "https://example.com/a/",
+        " https://example.com/a/ ",
+        "https://example.com/b?q=a%2Fb",
+        "https://example.com/?prefix=/docs/",
+        "   ",
+    ]
     assert cli.clean_additional_crawl_entrypoint_urls("https://example.com", values) == [
         "https://example.com/a/",
-        "https://example.com/b",
+        "https://example.com/b?q=a%2Fb",
+        "https://example.com/?prefix=/docs/",
     ]
 
 

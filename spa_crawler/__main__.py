@@ -4,7 +4,6 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
-from yarl import URL
 
 from spa_crawler.cli import (
     clean_additional_crawl_entrypoint_urls,
@@ -21,6 +20,7 @@ from spa_crawler.cli import (
 from spa_crawler.config import CrawlConfig
 from spa_crawler.constants import DEFAULT_IGNORED_HTTP_ERROR_STATUS_CODES
 from spa_crawler.crawler import crawl
+from spa_crawler.utils import parse_url
 
 _HTTP_STATUS_SERVER_ERROR_MAX = 599
 
@@ -80,7 +80,7 @@ def main(
         list[str] | None,
         typer.Option(
             help="Regular expressions to include links.",
-            show_default="If no globs/regexes are provided, '{base_url}/**' glob is used.",
+            show_default="The base path and its descendants.",
         ),
     ] = None,
     exclude_links_regex: Annotated[
@@ -89,7 +89,7 @@ def main(
             help="Regular expressions to exclude links.",
             show_default=(
                 "If '--login-required' is true and no globs/regexes are provided, "
-                "'.*{login_path}.*' regex is used."
+                "the login path and its descendants are excluded."
             ),
         ),
     ] = None,
@@ -97,7 +97,7 @@ def main(
         list[str] | None,
         typer.Option(
             help="Glob patterns to include links.",
-            show_default="If no globs/regexes are provided, '{base_url}/**' glob is used.",
+            show_default="The base path and its descendants.",
         ),
     ] = None,
     exclude_links_glob: Annotated[
@@ -106,7 +106,7 @@ def main(
             help="Glob patterns to exclude links.",
             show_default=(
                 "If '--login-required' is true and no globs/regexes are provided, "
-                "'.*{login_path}.*' regex is used."
+                "the login path and its descendants are excluded."
             ),
         ),
     ] = None,
@@ -233,7 +233,7 @@ def main(
     validate_runtime_mode(headless=headless)
 
     config = CrawlConfig(
-        URL(base_url),
+        parse_url(base_url),
         login_required,
         login_path_s,
         login_s,

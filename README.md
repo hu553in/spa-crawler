@@ -68,9 +68,12 @@ Environment variables used by the crawler or serving stack:
 
 Defaults:
 
-- include links: `{base_url}/**`
-- exclude links: login path regex when login is required
+- include links: the base path and its descendants
+- exclude links: the login path and its descendants when login is required
 - API path prefixes: empty
+
+The link filters apply to discovered pages and additional entrypoints. The base URL and login
+bootstrap are always used to start the crawl.
 
 ## Usage
 
@@ -121,11 +124,15 @@ downloading the profile. Replace the published image name with `spa-crawler` to 
 ```text
 out/
   redirects.caddy  # observed redirects
-  pages/           # HTML pages (**/index.html)
+  pages/           # HTML pages (index.html and index-slash.html)
   pages_q/         # query-based HTML variants
   assets/          # same-origin assets
-  assets_q/        # query-based asset variants
+  assets_q_typed/  # query asset variants with extensions for serving
+  rsc_q/           # captured Next.js Flight variants
 ```
+
+HTML lookup ignores Next.js's `_rsc` cache key. Flight requests keep their captured query keys and
+are served separately from HTML.
 
 Reset generated crawl state and output:
 

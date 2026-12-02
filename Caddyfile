@@ -5,10 +5,6 @@
 	not path /healthz
 }
 
-basic_auth @authEnabled {
-	{$BASIC_AUTH_USER} {$BASIC_AUTH_PASSWORD_HASH}
-}
-
 # Query variants use extensionless filenames.
 @javascript path *.js *.mjs
 header @javascript {
@@ -17,54 +13,193 @@ header @javascript {
 }
 
 encode zstd gzip
+header +Vary RSC
 
 log {
 	output stdout
 	format console
 }
 
-handle /healthz {
-	respond 200
-}
-
 @not_get not method GET HEAD
-redir @not_get {scheme}://{hostport}{uri} 303
-
-import /srv/redirects.caddy
 
 @next path /_next/*
+root * /srv
 
-handle @next {
-	root * /srv
-	try_files /assets_q{path}/{query} /assets_q{path}.* /assets{path} /assets{path}.* /assets{path}.bin
-
-	header Cache-Control "public, max-age=31536000, immutable"
-
-	file_server browse
+map {env.ENABLE_BASIC_AUTH} {next_cache_visibility} {
+	true private
+	default public
 }
 
-@hasQuery expression `{query} != ""`
-
-handle @hasQuery {
-	root * /srv
-	try_files /pages_q{path}/{query} /pages_q{path}/{query}/index.html /pages_q{path}/{query}.html /pages_q{path}.* /pages{path} /pages{path}/index.html /pages{path}.html /pages{path}.* /assets_q{path}/{query} /assets_q{path}.* /assets{path} /assets{path}.* /assets{path}.bin
-
-	@pageWithQuery file {
-		try_files /pages_q{path}/{query} /pages_q{path}/{query}/index.html /pages_q{path}/{query}.html /pages_q{path}.* /pages{path} /pages{path}/index.html /pages{path}.html /pages{path}.*
-	}
-	header @pageWithQuery Cache-Control "no-cache"
-
-	file_server browse
+# Use a decoded path when escapes exceed the filename limit.
+map {http.request.orig_uri} {query_base_path} {
+	~^((?:/[^/?]{0,255})+)(?:\?.*)?$ "${1}"
+	default {path}
 }
 
-handle {
-	root * /srv
-	try_files /pages{path} /pages{path}/index.html /pages{path}.html /pages{path}.* /assets{path} /assets{path}.* /assets{path}.bin
+@longEscapedPath expression `{query_base_path} == {path} && {http.request.orig_uri}.matches('^[^?]*%(25|2[fF])')`
 
-	@page file {
-		try_files /pages{path} /pages{path}/index.html /pages{path}.html /pages{path}.*
+map {query_base_path} {export_path} {
+	~^.*(?:%25|%2[fF]).*$ "${0}"
+	default {path}
+}
+
+map {export_path} {asset_path} {
+	~^(.*)/$ "${1}/index"
+	default {export_path}
+}
+
+map {export_path} {page_index} {
+	~^/.+/$ index-slash.html
+	default index.html
+}
+
+# Literal # cannot occur in a raw query.
+map {query_base_path} {query_path} {
+	~^(/.*)/$ "${1}/##"
+	default "{query_base_path}/#"
+}
+
+# The HTML lookup omits Next.js's single cache key and preserves the other query bytes.
+map {query} {page_query} {
+	~^((?:[^&]*&)*?)_rsc(?:=[^&]*)?&(.*)$ "${1}${2}"
+	~^(?:(.*)&)?_rsc(?:=[^&]*)?$ "${1}"
+	default {query}
+}
+
+# Query assets have extensionless storage paths.
+map {http.request.orig_uri.path} {query_asset_type} {
+	~(?i)\.css$ "text/css; charset=utf-8"
+	~(?i)\.m?js$ "text/javascript; charset=utf-8"
+	~(?i)\.json$ application/json
+	~(?i)\.svg$ image/svg+xml
+	~(?i)\.wasm$ application/wasm
+	default ""
+}
+
+# An optimized image can be replayed at a different viewport or pixel density.
+map {query} {next_image_src} {next_image_quality} {
+	~^(url=[^&]+)&w=[0-9]+&(q=[0-9]+)$ "${1}" "${2}"
+	default "" ""
+}
+
+@rsc {
+	header RSC 1
+	query _rsc=*
+}
+@capturedRsc {
+	header RSC 1
+	expression `{query} != ""`
+	file /rsc_q{query_path}/{query}/body# /rsc_q{export_path}/{query}
+}
+@staticFlight {
+	header RSC 1
+	query _rsc=*
+	path *.txt
+	file /assets_q_typed{query_path}/{query}/body#.txt /assets_q_typed{export_path}/{query}/body.txt
+}
+@queryPage {
+	expression `{page_query} != ""`
+	not path /_next/*
+	file /pages_q{query_path}/{page_query}/index#.html /pages_q{export_path}/{page_query} /pages_q{export_path}/{page_query}/index.html /pages_q{export_path}/{page_query}.html /pages_q{export_path}.*
+}
+@typedQueryAsset {
+	expression `{query} != ""`
+	file /assets_q_typed{query_path}/{query}/body#.* /assets_q_typed{export_path}/{query}/body.*
+}
+@queryAsset {
+	expression `{query} != "" && ({query_asset_type} != "" || !{query}.matches('(^|&)_rsc(=|&|$)'))`
+	file /assets_q{export_path}/{query}
+}
+@queryAssetType expression `{query_asset_type} != ""`
+@nextImageVariant {
+	path */_next/image
+	expression `{next_image_src} != ""`
+	file /assets_q_typed{query_path}/{next_image_src}&w=*&{next_image_quality}/body#.* /assets_q_typed{export_path}/{next_image_src}&w=*&{next_image_quality}/body.*
+}
+@page file /pages{export_path}/{page_index} /pages{export_path}.html /pages{export_path}.*
+@asset file /assets{asset_path} /assets{asset_path}.* /assets{asset_path}.bin
+@pageAlias file /pages{export_path}/index.html /pages{export_path}/index-slash.html /pages{export_path}
+
+route {
+	basic_auth @authEnabled {
+		{$BASIC_AUTH_USER} {$BASIC_AUTH_PASSWORD_HASH}
 	}
-	header @page Cache-Control "no-cache"
 
-	file_server browse
+	redir @not_get {scheme}://{hostport}{uri} 303
+
+	handle /healthz {
+		respond 200
+	}
+
+	import /srv/redirects.caddy
+
+	# Keep escaped slashes and percents literal while decoding the long path.
+	uri @longEscapedPath path_regexp %(25|2[fF]) %25$1
+
+	handle @capturedRsc {
+		rewrite * {file_match.relative}
+		header Content-Type text/x-component
+		file_server
+	}
+
+	handle @staticFlight {
+		rewrite * {file_match.relative}
+		header Content-Type text/plain
+		file_server
+	}
+
+	handle @rsc {
+		try_files /assets_q{export_path}/{query} =404
+		header Content-Type text/x-component
+		file_server
+	}
+
+	handle @queryPage {
+		rewrite * {file_match.relative}
+		header Cache-Control "no-cache"
+		file_server browse
+	}
+
+	handle @typedQueryAsset {
+		rewrite * {file_match.relative}
+		header @next Cache-Control "{next_cache_visibility}, max-age=31536000, immutable"
+		file_server
+	}
+
+	handle @queryAsset {
+		rewrite * {file_match.relative}
+		header @queryAssetType ?Content-Type {query_asset_type}
+		header @next Cache-Control "{next_cache_visibility}, max-age=31536000, immutable"
+		file_server
+	}
+
+	handle @nextImageVariant {
+		rewrite * {file_match.relative}
+		file_server
+	}
+
+	handle @next {
+		try_files /assets_q{export_path}.* /assets{asset_path} /assets{asset_path}.* /assets{asset_path}.bin =404
+		header Cache-Control "{next_cache_visibility}, max-age=31536000, immutable"
+		file_server browse
+	}
+
+	handle @page {
+		rewrite * {file_match.relative}
+		header Cache-Control "no-cache"
+		file_server browse
+	}
+
+	handle @asset {
+		rewrite * {file_match.relative}
+		file_server browse
+	}
+
+	handle @pageAlias {
+		rewrite * {file_match.relative}
+		header Cache-Control "no-cache"
+		file_server browse
+	}
+
+	respond 404
 }

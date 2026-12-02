@@ -1,10 +1,9 @@
 import json
 import mimetypes
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
-from crawlee import RequestOptions
 from crawlee.crawlers import PlaywrightCrawlingContext
 from yarl import URL
 
@@ -13,10 +12,9 @@ from spa_crawler.utils import (
     canonicalize_page_url,
     clean_candidate_url_text,
     is_absolute_http_url,
+    parse_url,
     path_has_prefix,
 )
-
-type RequestTransformAction = Literal["skip", "unchanged"]
 
 
 def _has_known_extension(path: str | Path) -> bool:
@@ -79,7 +77,7 @@ def _normalize_candidate_url(
         return None
 
     try:
-        u = base.join(URL(s))
+        u = base.join(parse_url(s))
     except Exception:
         return None
 
@@ -143,26 +141,33 @@ def extract_urls_from_json_bytes(
         return []
 
     found: set[str] = set()
-    stack: list[Any] = [parsed]
+    stack: list[tuple[Any, bool]] = [(parsed, False)]
 
     while stack:
-        v = stack.pop()
+        v, is_url_field = stack.pop()
         if v is None:
             continue
 
         if isinstance(v, str):
+            candidate = clean_candidate_url_text(v, candidate_url_trim_chars)
+            if not candidate or not (
+                is_url_field
+                or candidate.startswith(("/", "http://", "https://"))
+                or not any(ch.isspace() for ch in candidate)
+            ):
+                continue
             if normalized := _normalize_candidate_url(
-                v, base_url, api_path_prefixes, max_url_len, candidate_url_trim_chars
+                candidate, base_url, api_path_prefixes, max_url_len, candidate_url_trim_chars
             ):
                 found.add(normalized)
             continue
 
         if isinstance(v, Mapping):
-            stack.extend(v.values())
+            stack.extend((value, key in ("href", "url")) for key, value in v.items())
             continue
 
         if isinstance(v, Sequence) and not isinstance(v, (str, bytes, bytearray)):
-            stack.extend(v)
+            stack.extend((value, False) for value in v)
             continue
 
     return sorted(found)
@@ -181,38 +186,12 @@ async def extract_page_urls_via_js(
       - ``__NEXT_DATA__`` strings.
       - Common asset tags and ``srcset``.
     """
-    raw_urls: list[Any] = await ctx.page.evaluate(load_js("extract_page_urls.js"))
-
-    return _filter_and_normalize_many(
+    links, raw_urls = await ctx.page.evaluate(load_js("extract_page_urls.js"))
+    resolved = _filter_and_normalize_many(links, base_url, api_path_prefixes, max_url_len, "")
+    candidates = _filter_and_normalize_many(
         raw_urls, base_url, api_path_prefixes, max_url_len, candidate_url_trim_chars
     )
-
-
-def transform_enqueue_request(
-    base_url: URL, api_path_prefixes: Sequence[str], max_url_len: int, candidate_url_trim_chars: str
-) -> Callable[[RequestOptions], RequestTransformAction | RequestOptions]:
-    """
-    Crawlee enqueue transform:
-      - Normalize URL.
-      - Use normalized URL as ``unique_key`` for dedup.
-    """
-
-    def _fn(opts: RequestOptions) -> RequestTransformAction | RequestOptions:
-        raw = opts.get("url")
-        if not isinstance(raw, str):
-            return "skip"
-
-        normalized = _normalize_candidate_url(
-            raw, base_url, api_path_prefixes, max_url_len, candidate_url_trim_chars
-        )
-        if not normalized:
-            return "skip"
-
-        opts["url"] = normalized
-        opts["unique_key"] = normalized
-        return opts
-
-    return _fn
+    return sorted(set(resolved) | set(candidates))
 
 
 def looks_like_api_path(path: str, api_path_prefixes: Sequence[str]) -> bool:

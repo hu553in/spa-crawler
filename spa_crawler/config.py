@@ -48,6 +48,14 @@ class CrawlConfig:
     max_url_len: int
     candidate_url_trim_chars: str
 
+    def allows_page_url(self, url: str) -> bool:
+        """Match a normalized page URL against the configured link filters."""
+        include = (link.regexp if isinstance(link, Glob) else link for link in self.include_links)
+        exclude = (link.regexp if isinstance(link, Glob) else link for link in self.exclude_links)
+        return any(pattern.match(url) for pattern in include) and not any(
+            pattern.match(url) for pattern in exclude
+        )
+
     def pretty_str(self) -> str:
         """Render config for console output with sensitive values masked."""
         formatted = replace(

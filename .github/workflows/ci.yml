@@ -43,17 +43,28 @@ jobs:
         from tempfile import TemporaryDirectory
         from threading import Thread
 
+        class FixtureHandler(SimpleHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == "/old%20page":
+                    self.send_response(301)
+                    self.send_header("Location", "/")
+                    self.end_headers()
+                    return
+                super().do_GET()
+
         marker = "<main>Local crawler smoke</main>"
         with TemporaryDirectory() as fixture:
             Path(fixture, "index.html").write_text(f"<!doctype html>{marker}", encoding="utf-8")
-            handler = partial(SimpleHTTPRequestHandler, directory=fixture)
+            handler = partial(FixtureHandler, directory=fixture)
             with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
                 Thread(target=server.serve_forever, daemon=True).start()
+                base_url = f"http://127.0.0.1:{server.server_port}"
                 subprocess.run(
                     [
                         sys.executable, "-m", "spa_crawler",
-                        "--base-url", f"http://127.0.0.1:{server.server_port}",
+                        "--base-url", base_url,
                         "--no-login-required",
+                        "--additional-crawl-entrypoint-url", f"{base_url}/old%20page",
                     ],
                     check=True,
                     timeout=60,
@@ -61,6 +72,9 @@ jobs:
         exported = Path("out/pages/index.html").read_text(encoding="utf-8")
         if marker not in exported:
             raise SystemExit("The exported page is missing the fixture content.")
+        rules = Path("out/redirects.caddy").read_text(encoding="utf-8")
+        if '{uri} == "/old%20page"' not in rules or '"/" 301' not in rules:
+            raise SystemExit("The exported rules are missing the observed HTTP redirect.")
         PY
 
   # This image is not published, so the default branch keeps its full check.

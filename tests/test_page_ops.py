@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import quote
 
 import pytest
 
@@ -150,11 +151,10 @@ def test_maybe_attach_download_hook_and_dedup() -> None:
 
 
 def test_dismiss_overlays_swallows_errors() -> None:
-    page = _Page(
-        "https://example.com", eval_exc=RuntimeError("eval"), keyboard_fail=True, mouse_fail=True
-    )
+    page = _Page("https://example.com", eval_exc=RuntimeError("eval"), keyboard_fail=True)
     ctx = _Ctx(page, _Req("https://example.com"))
     asyncio.run(page_ops._dismiss_overlays(cast(Any, ctx)))
+    assert not page.mouse.clicks
 
 
 def test_save_html_without_query(tmp_path: Path) -> None:
@@ -170,18 +170,21 @@ def test_save_html_without_query(tmp_path: Path) -> None:
 
 
 def test_save_html_with_query(tmp_path: Path) -> None:
-    page = _Page("https://example.com/a")
-    ctx = _Ctx(page, _Req("https://example.com/a?x=1"))
-    asyncio.run(
-        page_ops.save_html(
-            cast(Any, ctx), tmp_path, verbose=False, max_query_len_for_fs_mapping=8000
+    for path, content in (("/a/", "with slash"), ("/a", "without slash")):
+        page = _Page(f"https://example.com{path}?x=a%20b&_rsc=hash", html=content)
+        ctx = _Ctx(page, _Req("https://example.com/old"))
+        asyncio.run(
+            page_ops.save_html(
+                cast(Any, ctx), tmp_path, verbose=False, max_query_len_for_fs_mapping=8000
+            )
         )
-    )
-    assert (tmp_path / "pages_q/a/x=1/index.html").exists()
+    assert (tmp_path / "pages_q/a/##/x=a%20b/index#.html").read_text() == "with slash"
+    assert (tmp_path / "pages_q/a/#/x=a%20b/index#.html").read_text() == "without slash"
+    assert not (tmp_path / "pages/old").exists()
 
 
 def test_save_html_skips_unsafe_query(tmp_path: Path) -> None:
-    page = _Page("https://example.com/a")
+    page = _Page("https://example.com/a?a//b")
     ctx = _Ctx(page, _Req("https://example.com/a?a//b"))
     asyncio.run(
         page_ops.save_html(
@@ -192,14 +195,35 @@ def test_save_html_skips_unsafe_query(tmp_path: Path) -> None:
     assert ctx.log.warning_msgs
 
 
-def test_save_html_logs_exception_on_write_failure(tmp_path: Path) -> None:
-    page = _Page("https://example.com", content_exc=RuntimeError("fail"))
-    ctx = _Ctx(page, _Req("https://example.com"))
-    asyncio.run(
+@pytest.mark.parametrize("query", ["", "?locale=ru"])
+@pytest.mark.parametrize("prefix", ["100%25", "report%2f2026", "report%252f2026"])
+def test_save_html_with_long_international_path(tmp_path: Path, query: str, prefix: str) -> None:
+    slug = "я" * 96
+    url = f"https://example.com/articles/{prefix}/{quote(slug)}{query}"
+    content = "<main>Localized article</main>"
+    ctx = _Ctx(_Page(url, html=content), _Req(url))
+    assert asyncio.run(
         page_ops.save_html(
-            cast(Any, ctx), tmp_path, verbose=True, max_query_len_for_fs_mapping=8000
+            cast(Any, ctx), tmp_path, verbose=False, max_query_len_for_fs_mapping=8000
         )
     )
+    if query:
+        snapshot = tmp_path / "pages_q/articles" / prefix / slug / "#/locale=ru/index#.html"
+    else:
+        snapshot = tmp_path / "pages/articles" / prefix / slug / "index.html"
+    assert snapshot.read_text() == content
+
+
+def test_save_html_logs_exception_on_write_failure(tmp_path: Path) -> None:
+    page = _Page("https://example.com")
+    ctx = _Ctx(page, _Req("https://example.com"))
+    (tmp_path / "pages/index.html").mkdir(parents=True)
+    with pytest.raises(IsADirectoryError):
+        asyncio.run(
+            page_ops.save_html(
+                cast(Any, ctx), tmp_path, verbose=True, max_query_len_for_fs_mapping=8000
+            )
+        )
     assert ctx.log.exception_msgs
 
 

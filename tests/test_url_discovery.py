@@ -3,7 +3,6 @@ import json
 from typing import Any, cast
 
 import pytest
-from crawlee import RequestOptions
 from yarl import URL
 
 from spa_crawler import url_discovery
@@ -43,13 +42,13 @@ def test_normalize_candidate_url_valid_and_canonicalized() -> None:
     trim_chars = " \t\r\n'\"`"
     assert (
         url_discovery._normalize_candidate_url(" /docs/ ", base, ["/api"], 2048, trim_chars)
-        == "https://example.com/docs"
+        == "https://example.com/docs/"
     )
     assert (
         url_discovery._normalize_candidate_url(
             "https://example.com/docs/#x", base, ["/api"], 2048, trim_chars
         )
-        == "https://example.com/docs"
+        == "https://example.com/docs/"
     )
 
 
@@ -81,9 +80,9 @@ def test_normalize_candidate_url_rejects_bad_inputs() -> None:
 def test_filter_and_normalize_many_sorts_and_dedups() -> None:
     base = URL("https://example.com")
     trim_chars = " \t\r\n'\"`"
-    raw = ["/b", "/a/", "/a", 123, None, "https://other.example.com/x"]
+    raw = ["/b", "/a/", "/a/", 123, None, "https://other.example.com/x"]
     assert url_discovery._filter_and_normalize_many(raw, base, ["/api"], 2048, trim_chars) == [
-        "https://example.com/a",
+        "https://example.com/a/",
         "https://example.com/b",
     ]
 
@@ -91,7 +90,11 @@ def test_filter_and_normalize_many_sorts_and_dedups() -> None:
 def test_extract_urls_from_json_bytes() -> None:
     payload = {
         "a": "/one",
-        "nested": [{"url": "/two/"}, {"bad": "mailto:x@y.com"}, {"n": 1}, None],
+        "nested": [{"url": "/two/"}, {"href": "guide"}, {"bad": "mailto:x@y.com"}, {"n": 1}, None],
+        "article": {"href": "release notes", "url": "guides/new features"},
+        "title": "Plain text title",
+        "relative": "guide/install",
+        "parent": "../tutorial",
         "also": "https://example.com/three#frag",
     }
     data = json.dumps(payload).encode("utf-8")
@@ -100,9 +103,14 @@ def test_extract_urls_from_json_bytes() -> None:
         data, URL("https://example.com"), ["/api"], 2048, trim_chars
     )
     assert out == [
+        "https://example.com/guide",
+        "https://example.com/guide/install",
+        "https://example.com/guides/new%20features",
         "https://example.com/one",
+        "https://example.com/release%20notes",
         "https://example.com/three",
-        "https://example.com/two",
+        "https://example.com/tutorial",
+        "https://example.com/two/",
     ]
 
 
@@ -123,14 +131,18 @@ def test_extract_urls_from_json_bytes_invalid_json() -> None:
 
 
 def test_extract_page_urls_via_js_success() -> None:
-    ctx = _Ctx(_EvalPage(result=["/a", "/b/", "/a"]))
+    ctx = _Ctx(_EvalPage(result=[["https://example.com/a?q=tail`"], ["/a", "/b/", "/a"]]))
     trim_chars = " \t\r\n'\"`"
     out = asyncio.run(
         url_discovery.extract_page_urls_via_js(
             cast(Any, ctx), URL("https://example.com"), ["/api"], 2048, trim_chars
         )
     )
-    assert out == ["https://example.com/a", "https://example.com/b"]
+    assert out == [
+        "https://example.com/a",
+        "https://example.com/a?q=tail`",
+        "https://example.com/b/",
+    ]
 
 
 def test_extract_page_urls_via_js_failure() -> None:
@@ -142,17 +154,3 @@ def test_extract_page_urls_via_js_failure() -> None:
                 cast(Any, ctx), URL("https://example.com"), ["/api"], 2048, trim_chars
             )
         )
-
-
-def test_transform_enqueue_request() -> None:
-    trim_chars = " \t\r\n'\"`"
-    transform = url_discovery.transform_enqueue_request(
-        URL("https://example.com"), ["/api"], 2048, trim_chars
-    )
-
-    assert transform({"url": "mailto:a@b.com"}) == "skip"
-    assert transform({"url": "https://other.example.com"}) == "skip"
-
-    opts = cast(RequestOptions, {"url": "/docs/"})
-    result = transform(opts)
-    assert result == {"url": "https://example.com/docs", "unique_key": "https://example.com/docs"}

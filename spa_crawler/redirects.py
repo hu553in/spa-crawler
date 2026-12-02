@@ -1,6 +1,6 @@
 import json
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from html import escape
 from http.client import BAD_REQUEST, MULTIPLE_CHOICES
@@ -12,10 +12,14 @@ from yarl import URL
 
 from spa_crawler.url_discovery import looks_like_api_path
 from spa_crawler.utils import (
-    canonicalize_page_url,
-    clean_absolute_http_url,
+    html_query,
+    is_absolute_http_url,
+    page_snapshot_filename,
+    parse_url,
+    query_snapshot_path,
     safe_relative_path_for_page,
     safe_relative_path_for_query,
+    write_bytes_atomic,
 )
 
 
@@ -24,15 +28,19 @@ def _normalize_redirect_url(
 ) -> str | None:
     """Normalize a redirect URL and keep only crawlable same-origin page URLs."""
     try:
-        u = clean_absolute_http_url(raw_url, drop_query=False)
+        u = parse_url(raw_url)
     except ValueError:
         return None
-    if u.origin() != base_url.origin():
+    if not is_absolute_http_url(u) or u.origin() != base_url.origin():
         return None
     if looks_like_api_path(u.path or "/", api_path_prefixes):
         return None
 
-    return str(canonicalize_page_url(u))
+    normalized, _, fragment = str(u.with_user(None).with_password(None)).partition("#")
+    raw_request, fragment_separator, _ = raw_url.partition("#")
+    if not u.raw_query_string and raw_request.endswith("?"):
+        normalized += "?"
+    return normalized + fragment_separator + fragment
 
 
 def _redirect_chain(final_request: Any) -> list[Any]:
@@ -63,14 +71,23 @@ class _RedirectCandidate:
     kind_priority: int
 
 
-def _relative_redirect_target(url: URL) -> str:
-    """Render a same-origin URL as path+query for server/static redirects."""
-    path = url.path or "/"
+def _request_uri(raw_url: str) -> str:
+    """Return the case-sensitive request path and raw query."""
+    url = parse_url(raw_url)
+    path = url.raw_path or "/"
     if not path.startswith("/"):
         path = f"/{path}"
-    if url.raw_query_string:
+    if url.raw_query_string or raw_url.partition("#")[0].endswith("?"):
         return f"{path}?{url.raw_query_string}"
     return path
+
+
+def _relative_redirect_target(url: str) -> str:
+    href = _request_uri(url)
+    if href.startswith("//"):
+        href = "/." + href
+    _, separator, fragment = url.partition("#")
+    return href + separator + fragment
 
 
 def _render_redirect_html(target_href: str) -> str:
@@ -116,6 +133,8 @@ class RedirectCollector:
         default_server_redirect_status: int,
         max_confidence_for_not_export: float,
         min_redirect_chain_len: int,
+        *,
+        allows_url: Callable[[str], bool] | None = None,
     ) -> None:
         self._base_url = base_url
         self._api_path_prefixes = list(api_path_prefixes)
@@ -123,11 +142,18 @@ class RedirectCollector:
         self._default_server_redirect_status = default_server_redirect_status
         self._max_confidence_for_not_export = max_confidence_for_not_export
         self._min_redirect_chain_len = min_redirect_chain_len
+        self._allows_url = allows_url
         self._http_targets: dict[str, Counter[str]] = defaultdict(Counter)
         self._http_statuses: dict[tuple[str, str], Counter[int]] = defaultdict(Counter)
         self._client_targets: dict[str, Counter[str]] = defaultdict(Counter)
 
-    async def observe_http_redirects_from_response(self, response: Any) -> None:
+    async def observe_http_redirects_from_response(
+        self,
+        response: Any,
+        *,
+        observed: Mapping[Any, Any] | None = None,
+        final_url: str | None = None,
+    ) -> None:
         """Extract HTTP redirect edges from a Playwright navigation response."""
         request = getattr(response, "request", None)
         if request is None:
@@ -137,32 +163,60 @@ class RedirectCollector:
         if len(chain) < self._min_redirect_chain_len:
             return
 
+        pending: list[tuple[str, int]] = []
+        fragment = ""
         for source_req, target_req in pairwise(chain):
             source = _normalize_redirect_url(
                 getattr(source_req, "url", ""), self._base_url, self._api_path_prefixes
             )
-            target = _normalize_redirect_url(
-                getattr(target_req, "url", ""), self._base_url, self._api_path_prefixes
-            )
-            if not source or not target or source == target:
+            if not source:
+                pending.clear()
                 continue
 
-            source_response = await source_req.response()
+            source_response = (
+                observed.get(source_req) if observed is not None else await source_req.response()
+            )
             if source_response is None:
+                pending.clear()
                 continue
 
             status = getattr(source_response, "status", None)
             if not isinstance(status, int) or status < MULTIPLE_CHOICES or status >= BAD_REQUEST:
+                pending.clear()
                 continue
 
-            self._http_targets[source][target] += 1
-            self._http_statuses[(source, target)][status] += 1
+            location = getattr(source_response, "headers", {}).get("location")
+            if location and "#" in location:
+                fragment = f"#{parse_url(location).raw_fragment}"
+            target_url = target_req.url.partition("#")[0] + fragment
+            target = _normalize_redirect_url(target_url, self._base_url, self._api_path_prefixes)
+            if not target:
+                pending.clear()
+                continue
+            if final_url and target_req is request and not self._allows(target):
+                target = (
+                    _normalize_redirect_url(final_url, self._base_url, self._api_path_prefixes)
+                    or target
+                )
+            if self._allows(source):
+                pending.append((source, status))
+            if self._allows(target):
+                for pending_source, pending_status in pending:
+                    if _request_uri(pending_source) != _request_uri(target):
+                        self._http_targets[pending_source][target] += 1
+                        self._http_statuses[pending_source, target][pending_status] += 1
+                pending.clear()
+
+    def _allows(self, url: str) -> bool:
+        return self._allows_url is None or self._allows_url(str(parse_url(url).with_fragment(None)))
 
     def observe_client_redirect(self, source_url: str, target_url: str) -> None:
         """Record a client-side redirect from source URL to current page URL."""
         source = _normalize_redirect_url(source_url, self._base_url, self._api_path_prefixes)
         target = _normalize_redirect_url(target_url, self._base_url, self._api_path_prefixes)
-        if not source or not target or source == target:
+        if not source or not target or not self._allows(source) or not self._allows(target):
+            return
+        if _request_uri(source) == _request_uri(target):
             return
         self._client_targets[source][target] += 1
 
@@ -254,32 +308,18 @@ class RedirectCollector:
             "# Include this file from your Caddy config.",
         ]
 
-        skipped_query_sources = 0
-        written_rules = 0
+        for index, candidate in enumerate(selected):
+            source = json.dumps(_request_uri(candidate.source))
+            source = source.replace("{", r"\u007b").replace("}", r"\u007d").replace("`", r"\u0060")
+            target = _relative_redirect_target(candidate.target)
+            target = target.replace("{", r"\{").replace("}", r"\}")
+            matcher = f"@mirror_redirect_{index}"
+            caddy_lines.append(f"{matcher} expression `{{uri}} == {source}`")
+            caddy_lines.append(f'redir {matcher} "{target}" {candidate.status}')
 
-        for candidate in selected:
-            source = URL(candidate.source)
-            target = URL(candidate.target)
-            if source.raw_query_string:
-                skipped_query_sources += 1
-                continue
+        caddy_lines.extend([f"# rules_written: {len(selected)}", ""])
 
-            source_path = source.path or "/"
-            target_value = _relative_redirect_target(target)
-
-            caddy_lines.append(f"redir {source_path} {target_value} {candidate.status}")
-            written_rules += 1
-
-        caddy_lines.extend(
-            [
-                f"# rules_written: {written_rules}",
-                f"# skipped_query_sources: {skipped_query_sources}",
-                "",
-            ]
-        )
-
-        caddy_path.parent.mkdir(parents=True, exist_ok=True)
-        caddy_path.write_text("\n".join(caddy_lines), encoding="utf-8")
+        write_bytes_atomic(caddy_path, "\n".join(caddy_lines).encode("utf-8"))
         return caddy_path
 
     def write_html_redirect_pages(
@@ -297,11 +337,9 @@ class RedirectCollector:
         skipped_unsafe_query = 0
 
         for candidate in selected:
-            source = URL(candidate.source)
-            target = URL(candidate.target)
+            source = parse_url(candidate.source)
 
-            source_rel = safe_relative_path_for_page(source)
-            source_q = source.raw_query_string
+            source_q = html_query(source.raw_query_string)
             if source_q:
                 query_rel = safe_relative_path_for_query(
                     source_q, max_len=self._max_query_len_for_fs_mapping
@@ -309,18 +347,23 @@ class RedirectCollector:
                 if query_rel is None:
                     skipped_unsafe_query += 1
                     continue
-                html_path = out_dir / "pages_q" / source_rel / query_rel / "index.html"
+                html_path = (
+                    out_dir / "pages_q" / query_snapshot_path(source, query_rel) / "index#.html"
+                )
             else:
-                html_path = out_dir / "pages" / source_rel / "index.html"
+                html_path = (
+                    out_dir
+                    / "pages"
+                    / safe_relative_path_for_page(source)
+                    / page_snapshot_filename(source)
+                )
 
             if html_path.exists():
                 skipped_existing += 1
                 continue
 
-            html_path.parent.mkdir(parents=True, exist_ok=True)
-            html_path.write_text(
-                _render_redirect_html(_relative_redirect_target(target)), encoding="utf-8"
-            )
+            target = _relative_redirect_target(candidate.target)
+            write_bytes_atomic(html_path, _render_redirect_html(target).encode("utf-8"))
             created += 1
 
         return {

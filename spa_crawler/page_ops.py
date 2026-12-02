@@ -1,4 +1,5 @@
 import contextlib
+from collections.abc import Callable
 from pathlib import Path
 from weakref import WeakSet
 
@@ -8,9 +9,13 @@ from yarl import URL
 
 from spa_crawler.js_scripts import load_js
 from spa_crawler.utils import (
+    html_query,
+    page_snapshot_filename,
+    query_snapshot_path,
     raw_query_from_url,
     safe_relative_path_for_page,
     safe_relative_path_for_query,
+    write_bytes_atomic,
 )
 
 _ATTACHED_DOWNLOAD_HOOK_PAGES: WeakSet[object] = WeakSet()
@@ -20,19 +25,18 @@ async def _dismiss_overlays(ctx: PlaywrightCrawlingContext) -> None:
     """
     Best-effort UI cleanup:
       - Press Escape.
-      - Click the top-left corner.
       - Run an overlay-hiding script (mutation observer + overflow reset).
     """
     with contextlib.suppress(Exception):
         await ctx.page.keyboard.press("Escape")
     with contextlib.suppress(Exception):
-        await ctx.page.mouse.click(0, 0)
-    with contextlib.suppress(Exception):
         await ctx.page.evaluate(load_js("dismiss_overlays.js"))
 
 
 def maybe_attach_download_hook(
-    ctx: PlaywrightCrawlingContext | PlaywrightPreNavCrawlingContext, verbose: bool
+    ctx: PlaywrightCrawlingContext | PlaywrightPreNavCrawlingContext,
+    verbose: bool,
+    on_download: Callable[[Download], None] | None = None,
 ) -> None:
     """Log downloads triggered by the page (useful for debugging)."""
     with contextlib.suppress(Exception):
@@ -43,37 +47,40 @@ def maybe_attach_download_hook(
         def _on_download(download: Download) -> None:
             if verbose:
                 ctx.log.info(f"[download] {download.url}")
+            if on_download:
+                on_download(download)
 
         ctx.page.on("download", _on_download)
 
 
 async def save_html(
     ctx: PlaywrightCrawlingContext, out_dir: Path, verbose: bool, max_query_len_for_fs_mapping: int
-) -> None:
-    """Save the current DOM snapshot as pages/<path>/index.html."""
-    loaded_url = ctx.request.loaded_url or ctx.request.url
-    url = URL(loaded_url)
-    relative_path = safe_relative_path_for_page(url)
-    raw_q = raw_query_from_url(loaded_url)
+) -> bool:
+    """Save the current DOM snapshot under its URL path."""
+    page_url = ctx.page.url
+    url = URL(page_url, encoded=True)
+    raw_q = html_query(raw_query_from_url(page_url))
 
     if raw_q:
         query_rel = safe_relative_path_for_query(raw_q, max_len=max_query_len_for_fs_mapping)
         if query_rel is None:
             ctx.log.warning(f"[save-skipped-unsafe-query] {url!s}")
-            return
-        html_path = out_dir / "pages_q" / relative_path / query_rel / "index.html"
+            return False
+        html_path = out_dir / "pages_q" / query_snapshot_path(url, query_rel) / "index#.html"
     else:
-        html_path = out_dir / "pages" / relative_path / "index.html"
-    html_path.parent.mkdir(parents=True, exist_ok=True)
-
+        html_path = (
+            out_dir / "pages" / safe_relative_path_for_page(url) / page_snapshot_filename(url)
+        )
     try:
-        html_path.write_text(await ctx.page.content(), encoding="utf-8")
+        html = await ctx.page.content()
+        write_bytes_atomic(html_path, html.encode("utf-8"))
     except Exception:
         ctx.log.exception(f"[save-failed] {url!s} -> {html_path}")
-        return
+        raise
 
     if verbose:
         ctx.log.info(f"[saved] {url!s} -> {html_path}")
+    return True
 
 
 async def wait_for_stable_page(

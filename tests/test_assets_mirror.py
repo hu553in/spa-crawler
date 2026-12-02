@@ -13,9 +13,17 @@ type _RouteHandler = Callable[["_Route", "_Req"], Coroutine[Any, Any, None]]
 
 
 class _Req:
-    def __init__(self, url: str, resource_type: str) -> None:
+    def __init__(
+        self,
+        url: str,
+        resource_type: str,
+        method: str = "GET",
+        headers: dict[str, str] | None = None,
+    ) -> None:
         self.url = url
         self.resource_type = resource_type
+        self.method = method
+        self.headers = headers or {}
 
 
 class _Resp:
@@ -25,6 +33,7 @@ class _Resp:
         self.status = status
         self._body = body
         self.headers = headers or {}
+        self.url = "https://example.com/"
 
     async def body(self) -> bytes:
         return self._body
@@ -86,10 +95,10 @@ def test_guess_extension_from_content_type() -> None:
 
 
 def test_is_html_content_type() -> None:
-    assert assets_mirror._is_html_content_type("text/html")
-    assert assets_mirror._is_html_content_type("application/xhtml+xml; charset=utf-8")
-    assert not assets_mirror._is_html_content_type("text/x-component")
-    assert not assets_mirror._is_html_content_type(None)
+    assert assets_mirror.is_html_content_type("text/html")
+    assert assets_mirror.is_html_content_type("application/xhtml+xml; charset=utf-8")
+    assert not assets_mirror.is_html_content_type("text/x-component")
+    assert not assets_mirror.is_html_content_type(None)
 
 
 def test_destination_for_asset() -> None:
@@ -158,7 +167,7 @@ def test_destination_for_asset() -> None:
         api_path_prefixes=["/api"],
         max_query_len_for_fs_mapping=8000,
     )
-    assert with_query == out / "assets_q/static/app/v=1"
+    assert with_query == out / "assets_q_typed/static/app/#/v=1/body#.css"
 
     root_with_query = assets_mirror._destination_for_asset(
         URL("https://example.com/"),
@@ -169,7 +178,7 @@ def test_destination_for_asset() -> None:
         api_path_prefixes=["/api"],
         max_query_len_for_fs_mapping=8000,
     )
-    assert root_with_query == out / "assets_q/v=1"
+    assert root_with_query == out / "assets_q_typed/#/v=1/body#.css"
 
     dir_with_query = assets_mirror._destination_for_asset(
         URL("https://example.com/static/"),
@@ -180,7 +189,7 @@ def test_destination_for_asset() -> None:
         api_path_prefixes=["/api"],
         max_query_len_for_fs_mapping=8000,
     )
-    assert dir_with_query == out / "assets_q/static/v=1"
+    assert dir_with_query == out / "assets_q_typed/static/##/v=1/body#.css"
 
     unsafe_query = assets_mirror._destination_for_asset(
         URL("https://example.com/static/app"),
@@ -198,7 +207,8 @@ def test_write_asset_overwrite(tmp_path: Path) -> None:
     path = tmp_path / "a/b/file.bin"
     assert assets_mirror._write_asset_overwrite(path, b"abc")
     assert path.read_bytes() == b"abc"
-    assert not assets_mirror._write_asset_overwrite(path, b"")
+    assert assets_mirror._write_asset_overwrite(path, b"")
+    assert path.read_bytes() == b""
 
     blocked = tmp_path / "blocked"
     blocked.mkdir()
@@ -218,6 +228,7 @@ def test_attach_route_mirror_document_and_api_paths(tmp_path: Path) -> None:
             max_query_len_for_fs_mapping=8000,
             max_url_len=2048,
             candidate_url_trim_chars=" \t\r\n'\"`",
+            enqueue_pages=ctx.add_requests,
         )
     )
     assert ctx.page.route_handler is not None
@@ -235,6 +246,7 @@ def test_attach_route_mirror_document_and_api_paths(tmp_path: Path) -> None:
             max_query_len_for_fs_mapping=8000,
             max_url_len=2048,
             candidate_url_trim_chars=" \t\r\n'\"`",
+            enqueue_pages=ctx.add_requests,
         )
     )
     assert ctx.page.route_handler is route_handler_before
@@ -254,7 +266,15 @@ def test_attach_route_mirror_document_and_api_paths(tmp_path: Path) -> None:
         )
     )
     assert r_doc_non_html.fulfilled
-    assert (tmp_path / "assets_q/problems/ref=problems&_rsc=abc").read_bytes() == b"payload"
+    variant = tmp_path / "rsc_q/problems/#/ref=problems&_rsc=abc"
+    nested = _Route(_Resp(200, b"nested payload", {"content-type": "text/x-component"}))
+    asyncio.run(
+        ctx.page.route_handler(
+            nested, _Req("https://example.com/problems?ref=problems&_rsc=abc/recent/body", "fetch")
+        )
+    )
+    assert (variant / "body#").read_bytes() == b"payload"
+    assert (variant / "recent/body/body#").read_bytes() == b"nested payload"
 
     # API requests are skipped via ``continue_``.
     r2 = _Route(_Resp(200, b"ok"))
@@ -280,6 +300,7 @@ def test_attach_route_mirror_redirect_and_success_and_error(tmp_path: Path) -> N
             max_query_len_for_fs_mapping=8000,
             max_url_len=2048,
             candidate_url_trim_chars=" \t\r\n'\"`",
+            enqueue_pages=ctx.add_requests,
         )
     )
     handler = ctx.page.route_handler
@@ -322,6 +343,7 @@ def test_attach_route_mirror_warnings_without_verbose(
             max_query_len_for_fs_mapping=8000,
             max_url_len=2048,
             candidate_url_trim_chars=" \t\r\n'\"`",
+            enqueue_pages=ctx.add_requests,
         )
     )
     handler = ctx.page.route_handler
@@ -338,7 +360,9 @@ def test_attach_route_mirror_warnings_without_verbose(
     assert any("route-error" in msg for msg in ctx.log.warning_msgs)
 
 
-def test_attach_route_mirror_dedups_same_url_per_run(tmp_path: Path) -> None:
+def test_attach_route_mirror_refreshes_existing_asset_with_complete_response(
+    tmp_path: Path,
+) -> None:
     ctx = _Ctx()
     asyncio.run(
         assets_mirror.attach_route_mirror(
@@ -351,16 +375,37 @@ def test_attach_route_mirror_dedups_same_url_per_run(tmp_path: Path) -> None:
             max_query_len_for_fs_mapping=8000,
             max_url_len=2048,
             candidate_url_trim_chars=" \t\r\n'\"`",
+            enqueue_pages=ctx.add_requests,
         )
     )
     handler = ctx.page.route_handler
     assert handler is not None
 
+    target = tmp_path / "assets/a.js"
+    target.parent.mkdir()
+    target.write_bytes(b"old")
+    partial = _Route(_Resp(206, b"a", {"content-type": "application/javascript"}))
+    asyncio.run(handler(partial, _Req("https://example.com/a.js", "script")))
+    assert partial.fulfilled
+    assert target.read_bytes() == b"old"
+
+    ranged = _Route(fetch_exc=RuntimeError("a ranged request must pass through"))
+    asyncio.run(
+        handler(ranged, _Req("https://example.com/a.js", "script", headers={"range": "bytes=0-0"}))
+    )
+    assert ranged.continued == 1
+
     first = _Route(_Resp(200, b"abc", {"content-type": "application/javascript"}))
     asyncio.run(handler(first, _Req("https://example.com/a.js", "script")))
-    assert first.fulfilled
+    assert target.read_bytes() == b"abc"
 
     # The second request for the same URL should bypass route.fetch and continue directly.
     second = _Route(fetch_exc=RuntimeError("must not fetch"))
     asyncio.run(handler(second, _Req("https://example.com/a.js", "script")))
     assert second.continued == 1
+    assert not ctx.log.warning_msgs
+
+    for query in ("v=a%2Fb", "v=a/b"):
+        variant = _Route(_Resp(200, query.encode(), {"content-type": "application/javascript"}))
+        asyncio.run(handler(variant, _Req(f"https://example.com/a.js?{query}", "script")))
+        assert (tmp_path / "assets_q_typed/a.js/#" / query / "body#.js").read_text() == query

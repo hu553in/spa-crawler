@@ -105,17 +105,20 @@ def test_safe_relative_paths() -> None:
 
 
 def test_canonicalize_page_url() -> None:
-    assert str(utils.canonicalize_page_url(URL("https://e.com/a/#f"))) == "https://e.com/a"
-    assert str(utils.canonicalize_page_url(URL("https://e.com/#f"))) == "https://e.com/"
+    assert str(utils.canonicalize_page_url(URL("https://e.com/a/#f"))) == "https://e.com/a/"
+    assert str(utils.canonicalize_page_url(URL("https://e.com/#f"))) == "https://e.com"
+    url = utils.parse_url("https://e.com/a/?z=%2F&q=a%20b#f")
+    assert str(utils.canonicalize_page_url(url)) == "https://e.com/a/?z=%2F&q=a%20b"
 
 
 def test_safe_relative_path_for_query_valid() -> None:
     assert utils.safe_relative_path_for_query("x=1", max_len=100) == Path("x=1")
     assert utils.safe_relative_path_for_query("a/b/c", max_len=100) == Path("a/b/c")
+    assert utils.safe_relative_path_for_query("x=%2F%20", max_len=100) == Path("x=%2F%20")
 
 
 @pytest.mark.parametrize(
-    "raw_q", ["", "/x=1", "a//b", "a/./b", "a/../b", r"a\b", "x=%2F", "a\x00b", "a\x1fb", "a\x7fb"]
+    "raw_q", ["", "/x=1", "a//b", "a/./b", "a/../b", r"a\b", "a\x00b", "a\x1fb", "a\x7fb"]
 )
 def test_safe_relative_path_for_query_invalid(raw_q: str) -> None:
     assert utils.safe_relative_path_for_query(raw_q, max_len=100) is None
@@ -123,3 +126,11 @@ def test_safe_relative_path_for_query_invalid(raw_q: str) -> None:
 
 def test_safe_relative_path_for_query_invalid_when_too_long() -> None:
     assert utils.safe_relative_path_for_query("a" * 101, max_len=100) is None
+    assert utils.safe_relative_path_for_query("a" * 256, max_len=8000) is None
+
+
+@pytest.mark.parametrize(
+    "query", ["_rsc=hash&z=%2F&q=a%20b", "z=%2F&_rsc=hash&q=a%20b", "z=%2F&q=a%20b&_rsc=hash"]
+)
+def test_html_query_preserves_other_parameters(query: str) -> None:
+    assert utils.html_query(query) == "z=%2F&q=a%20b"

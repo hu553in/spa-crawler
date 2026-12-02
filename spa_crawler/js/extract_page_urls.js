@@ -1,4 +1,5 @@
 () => {
+  const links = new Set();
   const urls = new Set();
 
   const add = v => {
@@ -22,9 +23,15 @@
   };
 
   // 1. DOM links.
-  document
-    .querySelectorAll('a[href], link[rel="preload"], link[rel="prefetch"]')
-    .forEach(el => add(el.getAttribute('href')));
+  document.querySelectorAll('a[href], link[rel="preload"], link[rel="prefetch"]').forEach(el => {
+    const href = el.getAttribute('href')?.trim();
+    if (!href || href.startsWith('#')) return;
+    try {
+      links.add(new URL(href, document.baseURI).href);
+    } catch {
+      // Ignore invalid href values.
+    }
+  });
 
   // 2. Next.js data.
   add(window.__NEXT_DATA__ || null);
@@ -46,5 +53,5 @@
     });
   });
 
-  return Array.from(urls).sort();
+  return [Array.from(links), Array.from(urls)];
 };
