@@ -208,9 +208,9 @@ def _make_config(**overrides: Any) -> CrawlConfig:
         login_required=False,
         login_path="/login",
         login="user",
-        password="pass",  # nosec B106
+        password="pass",  # noqa: S106 - test fixture
         login_input_selector="input[name='login']",
-        password_input_selector="input[name='password']",
+        password_input_selector="input[name='password']",  # noqa: S106 - CSS selector
         headless=True,
         concurrency_settings=ConcurrencySettings(1, 2, desired_concurrency=1),
         out_dir=Path("out"),

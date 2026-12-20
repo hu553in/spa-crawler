@@ -2,8 +2,6 @@
 
 SHELL := /bin/bash -euo pipefail
 
-ACTIONLINT := bunx --minimum-release-age 259200 github-actionlint
-
 .PHONY: install-deps
 install-deps:
 	uv sync --all-groups --locked
@@ -20,10 +18,6 @@ lint-fix:
 	uv run --locked ruff check --fix
 	uv run --locked ruff format
 
-.PHONY: check-hooks
-check-hooks:
-	bunx --minimum-release-age 259200 lefthook validate
-
 .PHONY: check-types
 check-types:
 	uv run --locked ty check .
@@ -34,15 +28,7 @@ check-deps:
 
 .PHONY: check-vulns
 check-vulns:
-	uv run --locked pysentry-rs .
-
-.PHONY: check-unused
-check-unused:
-	uv run --locked vulture
-
-.PHONY: check-security
-check-security:
-	git ls-files --cached --others --exclude-standard -z -- '*.py' | xargs -0 uv run --locked bandit -c pyproject.toml
+	uv tool run --python '>=3.13,<3.15' --exclude-newer 3d --no-build 'pysentry-rs>=0.5.0' .
 
 .PHONY: check-config
 check-config:
@@ -63,12 +49,17 @@ check-config:
 test:
 	uv run --locked pytest
 
-.PHONY: check-workflows
-check-workflows:
-	$(ACTIONLINT)
+.PHONY: check-static
+check-static: lint check-types check-deps
+	lefthook validate
+	actionlint
+
+.PHONY: check-static-fix
+check-static-fix: lint-fix
+	$(MAKE) check-static
 
 .PHONY: check
-check: lint check-hooks check-types check-deps check-vulns check-unused check-security check-config test check-workflows
+check: check-static check-vulns check-config test
 
 .PHONY: check-fix
 check-fix: lint-fix

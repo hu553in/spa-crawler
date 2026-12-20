@@ -20,9 +20,9 @@ def test_crawl_config_pretty_str_masks_secrets() -> None:
         login_required=True,
         login_path="/login",
         login="user",
-        password="pass",  # nosec B106
+        password="pass",  # noqa: S106 - test fixture
         login_input_selector="#u",
-        password_input_selector="#p",
+        password_input_selector="#p",  # noqa: S106 - CSS selector
         headless=True,
         concurrency_settings=ConcurrencySettings(1, 2, desired_concurrency=1),
         out_dir=Path("out"),

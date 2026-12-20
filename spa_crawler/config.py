@@ -62,7 +62,7 @@ class CrawlConfig:
             self,
             base_url=str(self.base_url),
             login="***",
-            password="***",  # nosec B106
+            password="***",  # noqa: S106 - masked placeholder for display
             concurrency_settings={
                 "min_concurrency": self.concurrency_settings.min_concurrency,
                 "max_concurrency": self.concurrency_settings.max_concurrency,

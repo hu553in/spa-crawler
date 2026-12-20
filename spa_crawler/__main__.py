@@ -43,13 +43,13 @@ def main(
     login: Annotated[str, typer.Option(envvar="SPA_CRAWLER_LOGIN", help="Login username.")] = "",
     password: Annotated[
         str, typer.Option(envvar="SPA_CRAWLER_PASSWORD", help="Login password.")
-    ] = "",  # nosec B107
+    ] = "",
     login_input_selector: Annotated[
         str, typer.Option(help="CSS selector for the login input field.")
     ] = "input[name='login']:visible",
     password_input_selector: Annotated[
         str, typer.Option(help="CSS selector for the password input field.")
-    ] = "input[name='password']:visible",
+    ] = "input[name='password']:visible",  # noqa: S107 - CSS selector default, not a secret
     headless: Annotated[bool, typer.Option(help="Use a headless browser.")] = True,
     min_concurrency: Annotated[
         int, typer.Option(min=1, clamp=True, help="Minimum crawler concurrency.")

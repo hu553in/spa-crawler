@@ -16,7 +16,7 @@ CLI crawler for mirroring modern SPAs and Next.js-style sites into static files.
 
 - Python 3.15 or newer
 - `uv`
-- Make and Bun for repository tooling
+- Make
 - Playwright-compatible browser dependencies
 - Docker for published crawler images and the static-serving stack
 
@@ -35,6 +35,9 @@ docker pull ghcr.io/hu553in/spa-crawler:latest
 
 `latest` follows `main`; `sha-*` tags identify commits. Pin
 `ghcr.io/hu553in/spa-crawler@sha256:<digest>` for an immutable deployment.
+
+Manual CI runs check the crawler and site images by default. To publish the crawler image manually,
+run CI on `main` with `publish` enabled.
 
 Local image:
 
@@ -96,11 +99,11 @@ uv run --locked --no-dev --env-file .env python3 -m spa_crawler --base-url https
 ```
 
 Docker uses the [Playwright seccomp profile][playwright-seccomp] to run Chromium's sandbox as a
-non-root user. Download the profile from Playwright v1.64.1:
+non-root user. Download the profile from Playwright v1.66.0:
 
 ```bash
 curl -fsSLo playwright-seccomp.json \
-  https://raw.githubusercontent.com/microsoft/playwright/v1.64.1/utils/docker/seccomp_profile.json
+  https://raw.githubusercontent.com/microsoft/playwright/v1.66.0/utils/docker/seccomp_profile.json
 mkdir -p out
 docker run --rm \
   --security-opt seccomp=playwright-seccomp.json \
@@ -173,28 +176,19 @@ Only crawl content that you are authorized to access, store, and redistribute.
 
 ## Development
 
+Requires Make, Bun, `lefthook`, `actionlint`, and `cog`.
+
 ```bash
-bunx lefthook install
+make install-deps
+lefthook install
 make check
 ```
 
-Use `make check-fix` to apply supported fixes before the full check.
+Run `make check-fix` to apply supported fixes before the full check, or `make check-static`
+(`make check-static-fix`) for offline static checks.
 
-Focused checks:
+`make check-config` requires Docker to validate `compose.yaml` and `Caddyfile`.
 
-```bash
-make lint
-make lint-fix
-make check-hooks
-make check-types
-make check-deps
-make check-vulns
-make check-unused
-make check-security
-make check-config
-make test
-make check-workflows
-```
+## License
 
-`make check-config` validates the Compose stack and checks the bundled Caddyfile with
-`.env.example`.
+[MIT](LICENSE)

@@ -16,79 +16,134 @@ concurrency:
   group: >-
     ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' &&
     !inputs.publish && '-check' || '' }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-    uses: hu553in/common-things/.github/workflows/check-python.yml@main
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - uses: hu553in/repo-ops/.github/actions/setup-tools@main
+        with:
+          lefthook: 'true'
+      - run: make install-deps
+      - run: make check
+      - uses: hu553in/repo-ops/.github/actions/lint-docker@main
+        with:
+          file: Dockerfile.spa-crawler
+      - uses: hu553in/repo-ops/.github/actions/lint-docker@main
+        with:
+          file: Dockerfile.spa
 
   docker-crawler:
+    if: >-
+      github.ref != 'refs/heads/main' || (github.event_name == 'workflow_dispatch' &&
+      !inputs.publish)
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-    uses: hu553in/common-things/.github/workflows/check-docker.yml@main
-    with:
-      file: ./Dockerfile.spa-crawler
-      build_default_branch: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish }}
-      no_cache_filters: runner
-      smoke_seccomp_profile: &crawler_seccomp docker/playwright-seccomp.json
-      smoke_command: &crawler_smoke |
-        /app/.venv/bin/python - <<'PY'
-        import subprocess
-        import sys
-        from functools import partial
-        from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-        from pathlib import Path
-        from tempfile import TemporaryDirectory
-        from threading import Thread
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.spa-crawler
+          load: true
+          tags: local/docker-check:${{ github.sha }}
+          pull: true
+          no-cache-filters: runner
+          cache-from: type=gha,scope=Dockerfile.spa-crawler
+          cache-to: type=gha,scope=Dockerfile.spa-crawler,mode=max
+      - uses: hu553in/repo-ops/.github/actions/verify-docker@main
+        with:
+          image-ref: local/docker-check:${{ github.sha }}
+          smoke-seccomp-profile: &crawler_seccomp docker/playwright-seccomp.json
+          smoke-command: &crawler_smoke |
+            [ "$(id -u)" = 1000 ]
+            [ "$(id -un)" = app ]
+            /app/.venv/bin/python - <<'PY'
+            import subprocess
+            import sys
+            from functools import partial
+            from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+            from pathlib import Path
+            from tempfile import TemporaryDirectory
+            from threading import Thread
 
-        class FixtureHandler(SimpleHTTPRequestHandler):
-            def do_GET(self):
-                if self.path == "/old%20page":
-                    self.send_response(301)
-                    self.send_header("Location", "/")
-                    self.end_headers()
-                    return
-                super().do_GET()
+            class FixtureHandler(SimpleHTTPRequestHandler):
+                def do_GET(self):
+                    if self.path == "/old%20page":
+                        self.send_response(301)
+                        self.send_header("Location", "/")
+                        self.end_headers()
+                        return
+                    super().do_GET()
 
-        marker = "<main>Local crawler smoke</main>"
-        with TemporaryDirectory() as fixture:
-            Path(fixture, "index.html").write_text(f"<!doctype html>{marker}", encoding="utf-8")
-            handler = partial(FixtureHandler, directory=fixture)
-            with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
-                Thread(target=server.serve_forever, daemon=True).start()
-                base_url = f"http://127.0.0.1:{server.server_port}"
-                subprocess.run(
-                    [
-                        sys.executable, "-m", "spa_crawler",
-                        "--base-url", base_url,
-                        "--no-login-required",
-                        "--additional-crawl-entrypoint-url", f"{base_url}/old%20page",
-                    ],
-                    check=True,
-                    timeout=60,
-                )
-        exported = Path("out/pages/index.html").read_text(encoding="utf-8")
-        if marker not in exported:
-            raise SystemExit("The exported page is missing the fixture content.")
-        rules = Path("out/redirects.caddy").read_text(encoding="utf-8")
-        if '{uri} == "/old%20page"' not in rules or '"/" 301' not in rules:
-            raise SystemExit("The exported rules are missing the observed HTTP redirect.")
-        PY
+            marker = "<main>Local crawler smoke</main>"
+            with TemporaryDirectory() as fixture:
+                Path(fixture, "index.html").write_text(f"<!doctype html>{marker}", encoding="utf-8")
+                handler = partial(FixtureHandler, directory=fixture)
+                with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+                    Thread(target=server.serve_forever, daemon=True).start()
+                    base_url = f"http://127.0.0.1:{server.server_port}"
+                    subprocess.run(
+                        [
+                            sys.executable, "-m", "spa_crawler",
+                            "--base-url", base_url,
+                            "--no-login-required",
+                            "--additional-crawl-entrypoint-url", f"{base_url}/old%20page",
+                        ],
+                        check=True,
+                        timeout=60,
+                    )
+            exported = Path("out/pages/index.html").read_text(encoding="utf-8")
+            if marker not in exported:
+                raise SystemExit("The exported page is missing the fixture content.")
+            rules = Path("out/redirects.caddy").read_text(encoding="utf-8")
+            if '{uri} == "/old%20page"' not in rules or '"/" 301' not in rules:
+                raise SystemExit("The exported rules are missing the observed HTTP redirect.")
+            PY
 
   # This image is not published, so the default branch keeps its full check.
   docker-site:
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-    uses: hu553in/common-things/.github/workflows/check-docker.yml@main
-    with:
-      file: ./Dockerfile.spa
-      no_cache_filters: runtime
-      build_default_branch: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.spa
+          load: true
+          tags: local/docker-check:${{ github.sha }}
+          pull: true
+          no-cache-filters: runner
+          cache-from: type=gha,scope=Dockerfile.spa
+          cache-to: type=gha,scope=Dockerfile.spa,mode=max
+      - uses: hu553in/repo-ops/.github/actions/verify-docker@main
+        with:
+          image-ref: local/docker-check:${{ github.sha }}
 
   publish:
-    needs: [check, docker-crawler, docker-site]
+    needs: [check, docker-site]
     if: >-
       github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name ==
       'workflow_dispatch' && inputs.publish))
@@ -97,10 +152,10 @@ jobs:
       contents: read
       id-token: write
       packages: write
-    uses: hu553in/common-things/.github/workflows/build-publish-attest-docker.yml@main
+    uses: hu553in/repo-ops/.github/workflows/publish-docker.yml@main
     with:
       image: ghcr.io/${{ github.repository }}
-      file: ./Dockerfile.spa-crawler
-      no_cache_filters: runner
-      smoke_seccomp_profile: *crawler_seccomp
-      smoke_command: *crawler_smoke
+      file: Dockerfile.spa-crawler
+      no-cache-filters: runner
+      smoke-seccomp-profile: *crawler_seccomp
+      smoke-command: *crawler_smoke

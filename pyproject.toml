@@ -4,13 +4,14 @@ version = "0.1.0"
 description = "CLI crawler for mirroring modern SPAs and Next.js-style sites into static files."
 authors = [{ name = "Ruslan Khasanshin" }]
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.15.0"
 
 dependencies = [
-  "crawlee[playwright]>=1.11.2",
-  "playwright>=1.65.2",
+  "crawlee[playwright]>=1.11.6",
+  "playwright>=1.66.0",
   "rich>=15.0.0",
-  "typer>=0.29.2",
+  "typer>=0.29.3",
   "yarl>=1.25.1",
 ]
 
@@ -18,18 +19,10 @@ dependencies = [
 Repository = "https://github.com/hu553in/spa-crawler"
 
 [dependency-groups]
-dev = [
-  "bandit>=1.9.4",
-  "deptry>=0.25.1",
-  "pysentry-rs>=0.5.0",
-  "pytest>=9.2.0",
-  "pytest-cov>=7.1.0",
-  "ruff>=0.17.6",
-  "ty>=0.0.107",
-  "vulture>=2.16",
-]
+dev = ["deptry>=0.25.1", "pytest>=9.2.0", "pytest-cov>=7.1.0", "ruff>=0.17.7", "ty>=1.4.0"]
 
 [tool.uv]
+package = false
 link-mode = "copy"
 exclude-newer = "3 days"
 
@@ -57,13 +50,16 @@ select = [
   "PERF",
   "W",
   "PGH004",
+  "S",
   "T10",
 ]
-extend-ignore = ["RUF001", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR0917"]
+extend-ignore = ["PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR0917"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["spa_crawler"]
 split-on-trailing-comma = false
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
 
 [tool.ruff.format]
 skip-magic-trailing-comma = true
@@ -76,11 +72,3 @@ enabled = ["pypa", "pypi", "osv"]
 
 [tool.deptry]
 known_first_party = ["spa_crawler"]
-
-[tool.vulture]
-paths = ["spa_crawler", "tests"]
-min_confidence = 100
-sort_by_size = true
-
-[tool.bandit.assert_used]
-skips = ["*_test.py", "*test_*.py"]
