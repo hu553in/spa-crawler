@@ -9,11 +9,13 @@ install-deps:
 .PHONY: lint
 lint:
 	bun fmt --check
+	bun lint --max-warnings 0 spa_crawler/js
 	uv run --locked ruff check
 	uv run --locked ruff format --check
 
 .PHONY: lint-fix
 lint-fix:
+	bun lint --max-warnings 0 --fix spa_crawler/js
 	bun fmt
 	uv run --locked ruff check --fix
 	uv run --locked ruff format
@@ -28,7 +30,7 @@ check-deps:
 
 .PHONY: check-vulns
 check-vulns:
-	uv tool run --python '>=3.13,<3.15' --exclude-newer 3d --no-build 'pysentry-rs>=0.5.0' .
+	uv tool run --python '>=3.13' --exclude-newer 3d --no-build 'pysentry-rs>=0.5.1' .
 
 .PHONY: check-config
 check-config:

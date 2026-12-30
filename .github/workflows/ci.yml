@@ -71,7 +71,6 @@ jobs:
       - uses: hu553in/repo-ops/.github/actions/verify-docker@main
         with:
           image-ref: local/docker-check:${{ github.sha }}
-          smoke-seccomp-profile: &crawler_seccomp docker/playwright-seccomp.json
           smoke-command: &crawler_smoke |
             [ "$(id -u)" = 1000 ]
             [ "$(id -un)" = app ]
@@ -117,6 +116,7 @@ jobs:
             if '{uri} == "/old%20page"' not in rules or '"/" 301' not in rules:
                 raise SystemExit("The exported rules are missing the observed HTTP redirect.")
             PY
+          smoke-seccomp-profile: &crawler_seccomp docker/playwright-seccomp.json
 
   # This image is not published, so the default branch keeps its full check.
   docker-site:
@@ -157,5 +157,5 @@ jobs:
       image: ghcr.io/${{ github.repository }}
       file: Dockerfile.spa-crawler
       no-cache-filters: runner
-      smoke-seccomp-profile: *crawler_seccomp
       smoke-command: *crawler_smoke
+      smoke-seccomp-profile: *crawler_seccomp

@@ -12,6 +12,30 @@ proseWrap = "always"
 quoteProps = "as-needed"
 semi = true
 singleQuote = true
+sortImports = true
 tabWidth = 2
 trailingComma = "es5"
 useTabs = false
+
+[lint]
+reportUnusedDisableDirectives = "error"
+typeAware = false
+
+[lint.categories]
+correctness = "error"
+pedantic = "error"
+perf = "error"
+suspicious = "error"
+
+[lint.rules]
+"no-alert" = "error"
+"prefer-const" = "error"
+
+[[lint.overrides]]
+files = ["spa_crawler/js/*.js"]
+
+[lint.overrides.rules]
+# Playwright evaluates each file as a single function with all helpers in scope.
+"no-underscore-dangle" = ["error", { allow = ["__NEXT_DATA__", "__spaCrawlerModalObserver"] }]
+"no-unused-expressions" = "off"
+"unicorn/consistent-function-scoping" = "off"

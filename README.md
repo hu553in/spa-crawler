@@ -99,11 +99,11 @@ uv run --locked --no-dev --env-file .env python3 -m spa_crawler --base-url https
 ```
 
 Docker uses the [Playwright seccomp profile][playwright-seccomp] to run Chromium's sandbox as a
-non-root user. Download the profile from Playwright v1.66.0:
+non-root user. Download the profile from Playwright v1.66.1:
 
 ```bash
 curl -fsSLo playwright-seccomp.json \
-  https://raw.githubusercontent.com/microsoft/playwright/v1.66.0/utils/docker/seccomp_profile.json
+  https://raw.githubusercontent.com/microsoft/playwright/v1.66.1/utils/docker/seccomp_profile.json
 mkdir -p out
 docker run --rm \
   --security-opt seccomp=playwright-seccomp.json \
@@ -184,8 +184,8 @@ lefthook install
 make check
 ```
 
-Run `make check-fix` to apply supported fixes before the full check, or `make check-static`
-(`make check-static-fix`) for offline static checks.
+Run `make check-fix` to apply supported fixes before the full check. For static checks only, use
+`make check-static` or `make check-static-fix`.
 
 `make check-config` requires Docker to validate `compose.yaml` and `Caddyfile`.
 
