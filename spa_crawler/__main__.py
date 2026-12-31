@@ -276,5 +276,4 @@ if __name__ == "__main__":
     except Exception as e:
         if is_cli_param_error(e):
             raise
-        typer.echo(f"Fatal error: {e!r}", err=True)
-        raise typer.Exit(1) from e
+        raise SystemExit(f"Fatal error: {e!r}") from e

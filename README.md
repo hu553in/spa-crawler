@@ -176,7 +176,7 @@ Only crawl content that you are authorized to access, store, and redistribute.
 
 ## Development
 
-Requires Make, Bun, `lefthook`, `actionlint`, and `cog`.
+Requires Make, Bun, `lefthook`, `actionlint`, `shellcheck`, and `cog`.
 
 ```bash
 make install-deps

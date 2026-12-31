@@ -54,13 +54,29 @@ select = [
   "S",
   "T10",
 ]
-extend-ignore = ["PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR0917"]
 
 [tool.ruff.lint.isort]
 split-on-trailing-comma = false
 
 [tool.ruff.lint.per-file-ignores]
+# Typer exposes each option as a parameter. Validators take related options together.
+"spa_crawler/__main__.py" = ["PLR0913", "PLR0917"]
+"spa_crawler/cli.py" = ["PLR0913", "PLR0917"]
+# Mirroring shares request context across path selection, filtering and persistence.
+"spa_crawler/assets_mirror.py" = ["PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR0917"]
+# The crawl owns the lifecycle of the nested navigation and page callbacks.
+"spa_crawler/crawler.py" = ["PLR0915"]
+# Redirect collection takes per-crawl policies and handles incomplete response chains.
+"spa_crawler/redirects.py" = ["PLR0912", "PLR0913", "PLR0917"]
+# URL validation exits early for unsupported inputs.
+"spa_crawler/url_discovery.py" = ["PLR0911"]
+# Caddy path mapping rejects unsafe query strings with separate guard clauses.
+"spa_crawler/utils.py" = ["PLR0911"]
 "tests/**" = ["S101"]
+# Test doubles mirror crawler APIs and pytest passes each scenario field separately.
+"tests/test_crawler.py" = ["PLR0913", "PLR0917"]
+# The fake page takes separate options to simulate failures in individual browser operations.
+"tests/test_page_ops.py" = ["PLR0913", "PLR0917"]
 
 [tool.ruff.format]
 skip-magic-trailing-comma = true
