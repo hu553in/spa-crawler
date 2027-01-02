@@ -172,12 +172,12 @@ class _FakeRedirectCollector:
         self,
         base_url: URL,
         api_path_prefixes: list[str],
-        max_query_len_for_fs_mapping: int,  # noqa: ARG002
-        default_server_redirect_status: int,  # noqa: ARG002
-        max_confidence_for_not_export: float,  # noqa: ARG002
-        min_redirect_chain_len: int,  # noqa: ARG002
+        _max_query_len_for_fs_mapping: int,
+        _default_server_redirect_status: int,
+        _max_confidence_for_not_export: float,
+        _min_redirect_chain_len: int,
         *,
-        allows_url: Callable[[str], bool],  # noqa: ARG002
+        allows_url: Callable[[str], bool],  # noqa: ARG002 - keyword passed by crawler.crawl()
     ) -> None:
         self.base_url = base_url
         self.api_path_prefixes = api_path_prefixes
@@ -297,15 +297,15 @@ def test_crawl_page_flow_and_quiet(monkeypatch) -> None:
     assert redirects is not None
     assert setup_calls == [(True, True)]
     assert inst.run_entrypoints is not None
-    assert len(inst.run_entrypoints) == 2  # noqa: PLR2004
-    assert close_calls["n"] == 2  # noqa: PLR2004
-    assert pre_nav_calls["route"] == 2  # noqa: PLR2004
-    assert pre_nav_calls["download"] == 2  # noqa: PLR2004
+    assert len(inst.run_entrypoints) == 2
+    assert close_calls["n"] == 2
+    assert pre_nav_calls["route"] == 2
+    assert pre_nav_calls["download"] == 2
     assert [
         req.url for req in inst.contexts[0].added_requests[0] if isinstance(req, _FakeRequest)
     ] == ["https://example.com/discovered"]
-    assert redirects.http_calls == 2  # noqa: PLR2004
-    assert len(redirects.client_calls) == 2  # noqa: PLR2004
+    assert redirects.http_calls == 2
+    assert len(redirects.client_calls) == 2
     assert redirects.caddy_out_dir == cfg.out_dir
     assert redirects.pages_out_dir == cfg.out_dir
 
@@ -634,10 +634,10 @@ def test_crawl_logs_observation_errors_and_propagates_redirect_write_failure(
         ) -> None:
             raise RuntimeError("http redirect observe boom")
 
-        def observe_client_redirect(self, source_url: str, target_url: str) -> None:  # noqa: ARG002
+        def observe_client_redirect(self, source_url: str, target_url: str) -> None:  # noqa: ARG002 - matches _FakeRedirectCollector override
             raise RuntimeError("client redirect observe boom")
 
-        def write_html_redirect_pages(self, out_dir: Path) -> dict[str, int]:  # noqa: ARG002
+        def write_html_redirect_pages(self, out_dir: Path) -> dict[str, int]:  # noqa: ARG002 - matches _FakeRedirectCollector override
             raise OSError("pages write boom")
 
     monkeypatch.setattr(crawler_mod, "PlaywrightCrawler", _FakePlaywrightCrawler)

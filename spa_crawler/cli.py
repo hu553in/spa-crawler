@@ -255,9 +255,3 @@ def validate_runtime_mode(*, headless: bool) -> None:
             "headful mode is not supported in containers; use '--headless' or run outside Docker.",
             param_hint=["--headless"],
         )
-
-
-def is_cli_param_error(e: BaseException) -> bool:
-    """Return ``True`` when an exception is a Typer/Click parameter error."""
-    mod = e.__class__.__module__
-    return mod.startswith("typer") or mod.startswith("click")

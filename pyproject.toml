@@ -11,7 +11,7 @@ dependencies = [
   "crawlee[playwright]>=1.11.9",
   "playwright>=1.66.1",
   "rich>=15.0.0",
-  "typer>=0.30.1",
+  "typer>=0.31.0",
   "yarl>=1.25.1",
 ]
 
@@ -19,7 +19,14 @@ dependencies = [
 Repository = "https://github.com/hu553in/spa-crawler"
 
 [dependency-groups]
-dev = ["deptry>=0.25.1", "pytest>=9.2.0", "pytest-cov>=7.1.0", "ruff>=0.17.8", "ty>=1.5.0"]
+dev = [
+  "deptry>=0.25.1",
+  "pysentry-rs>=0.5.1",
+  "pytest>=9.2.0",
+  "pytest-cov>=7.1.0",
+  "ruff>=0.17.8",
+  "ty>=1.5.0",
+]
 
 [tool.uv]
 package = false
@@ -72,7 +79,8 @@ split-on-trailing-comma = false
 "spa_crawler/url_discovery.py" = ["PLR0911"]
 # Caddy path mapping rejects unsafe query strings with separate guard clauses.
 "spa_crawler/utils.py" = ["PLR0911"]
-"tests/**" = ["S101"]
+# Pytest uses assert statements and literal expected values.
+"tests/**" = ["S101", "PLR2004"]
 # Test doubles mirror crawler APIs and pytest passes each scenario field separately.
 "tests/test_crawler.py" = ["PLR0913", "PLR0917"]
 # The fake page takes separate options to simulate failures in individual browser operations.
@@ -86,6 +94,3 @@ fail_on = "low"
 
 [tool.pysentry.sources]
 enabled = ["pypa", "pypi", "osv"]
-
-[tool.deptry]
-known_first_party = ["spa_crawler"]

@@ -59,9 +59,9 @@ def test_clean_login_options_missing_login_path_raises(monkeypatch: pytest.Monke
 
 def test_clean_concurrency_settings_clamps() -> None:
     s = cli.clean_concurrency_settings(min_c=5, max_c=1, desired_c=100)
-    assert s.min_concurrency == 5  # noqa: PLR2004
-    assert s.max_concurrency == 5  # noqa: PLR2004
-    assert s.desired_concurrency == 5  # noqa: PLR2004
+    assert s.min_concurrency == 5
+    assert s.max_concurrency == 5
+    assert s.desired_concurrency == 5
 
 
 @pytest.mark.parametrize(
@@ -115,8 +115,8 @@ def test_clean_include_exclude_links_custom_and_dedup() -> None:
         include_links_globs=["https://example.com/**", "https://example.com/**"],
         exclude_links_globs=["https://example.com/private/**"],
     )
-    assert len(include) == 2  # noqa: PLR2004
-    assert len(exclude) == 2  # noqa: PLR2004
+    assert len(include) == 2
+    assert len(exclude) == 2
 
 
 def test_clean_include_exclude_links_bad_include_regex_is_cli_error() -> None:
@@ -206,8 +206,3 @@ def test_validate_runtime_mode_allows_headless_in_container(
 ) -> None:
     monkeypatch.setattr(cli, "is_containerized", lambda: True)
     cli.validate_runtime_mode(headless=True)
-
-
-def test_is_cli_param_error() -> None:
-    assert cli.is_cli_param_error(typer.BadParameter("x"))
-    assert not cli.is_cli_param_error(RuntimeError("x"))

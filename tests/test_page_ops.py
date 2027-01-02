@@ -31,21 +31,6 @@ class _Mouse:
         self.clicks.append((x, y))
 
 
-class _Locator:
-    async def click(self) -> None:
-        return None
-
-    async def type(self, _text: str, delay: int) -> None:  # noqa: ARG002
-        return None
-
-    async def press(self, _key: str) -> None:
-        return None
-
-    @property
-    def first(self) -> _Locator:
-        return self
-
-
 class _Page:
     def __init__(
         self,
@@ -97,9 +82,6 @@ class _Page:
 
     def on(self, event: str, callback: object) -> None:
         self.events[event] = callback
-
-    def locator(self, _selector: str) -> _Locator:
-        return _Locator()
 
 
 class _Req:
@@ -257,5 +239,5 @@ def test_soft_interaction_pass(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(page_ops, "_dismiss_overlays", fake_dismiss)
     asyncio.run(page_ops.soft_interaction_pass(cast(Any, ctx)))
-    assert ctx.scroll_calls == 2  # noqa: PLR2004
+    assert ctx.scroll_calls == 2
     assert called["dismiss"] == 1

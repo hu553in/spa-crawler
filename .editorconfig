@@ -11,12 +11,7 @@ indent_style = space
 [*.py]
 indent_size = 4
 
-[Caddyfile]
-indent_size = 4
-tab_width = 4
-indent_style = tab
-
-[Makefile]
+[{Caddyfile,Makefile}]
 indent_size = 4
 tab_width = 4
 indent_style = tab

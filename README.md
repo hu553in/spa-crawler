@@ -18,7 +18,7 @@ CLI crawler for mirroring modern SPAs and Next.js-style sites into static files.
 - `uv`
 - Make
 - Playwright-compatible browser dependencies
-- Docker for published crawler images and the static-serving stack
+- Docker with Docker Compose v2 for published crawler images and the static-serving stack
 
 ## Setup
 
@@ -33,11 +33,9 @@ Published image:
 docker pull ghcr.io/hu553in/spa-crawler:latest
 ```
 
-`latest` follows `main`; `sha-*` tags identify commits. Pin
+CI publishes the crawler image on pushes to `main`. Manual runs only check the crawler and site
+images unless you select `publish` on `main`. Use `latest` for `main`, `sha-*` for a commit, or pin
 `ghcr.io/hu553in/spa-crawler@sha256:<digest>` for an immutable deployment.
-
-Manual CI runs check the crawler and site images by default. To publish the crawler image manually,
-run CI on `main` with `publish` enabled.
 
 Local image:
 
@@ -47,17 +45,7 @@ docker build -f Dockerfile.spa-crawler -t spa-crawler .
 
 ## Configuration
 
-Run `make help` for all CLI options. Common inputs:
-
-- `--base-url`
-- `--login-required` / `--no-login-required`
-- `--login-path`
-- `--login-input-selector`
-- `--password-input-selector`
-- `--additional-crawl-entrypoint-url`
-- `--api-path-prefix`
-
-Environment variables used by the crawler or serving stack:
+Run `make help` for all CLI options. Environment variables used by the crawler or serving stack:
 
 | Name                            | Purpose                                      |
 | ------------------------------- | -------------------------------------------- |
@@ -80,45 +68,36 @@ bootstrap are always used to start the crawl.
 
 ## Usage
 
-Run from a checkout:
-
-```bash
-make help
-```
-
-Crawl with `.env`:
+Crawl with `.env` from a checkout (prompts for the base URL and requires login by default):
 
 ```bash
 make crawl
 ```
 
-This prompts for the base URL and requires login by default. For a site without authentication:
+For a site without authentication:
 
 ```bash
 uv run --locked --no-dev --env-file .env python3 -m spa_crawler --base-url https://example.com --no-login-required
 ```
 
 Docker uses the [Playwright seccomp profile][playwright-seccomp] to run Chromium's sandbox as a
-non-root user. Download the profile from Playwright v1.66.1:
+non-root user. From a checkout, pass the bundled `docker/playwright-seccomp.json` profile:
 
 ```bash
-curl -fsSLo playwright-seccomp.json \
-  https://raw.githubusercontent.com/microsoft/playwright/v1.66.1/utils/docker/seccomp_profile.json
 mkdir -p out
 docker run --rm \
-  --security-opt seccomp=playwright-seccomp.json \
+  --security-opt seccomp=docker/playwright-seccomp.json \
   -v "$(pwd)/out:/app/out" \
   ghcr.io/hu553in/spa-crawler:latest \
   --base-url https://example.com \
   --no-login-required
 ```
 
-On Linux, the bind-mounted `out` directory must be writable by the container's `app` user (UID
-1000). For authenticated crawls, pass `SPA_CRAWLER_LOGIN` and `SPA_CRAWLER_PASSWORD` as environment
-variables. The image supports only headless mode.
-
-From a checkout, you can use `--security-opt seccomp=docker/playwright-seccomp.json` instead of
-downloading the profile. Replace the published image name with `spa-crawler` to run the local image.
+Without a checkout, download `docker/playwright-seccomp.json` from the matching repository revision
+first. On Linux, the bind-mounted `out` directory must be writable by the container's `app` user
+(UID 1000). For authenticated crawls, pass `SPA_CRAWLER_LOGIN` and `SPA_CRAWLER_PASSWORD` as
+environment variables. The image supports only headless mode. Replace the published image name with
+`spa-crawler` to run the local image.
 
 [playwright-seccomp]: https://playwright.dev/python/docs/docker#crawling-and-scraping
 
@@ -137,7 +116,7 @@ out/
 HTML lookup ignores Next.js's `_rsc` cache key. Flight requests keep their captured query keys and
 are served separately from HTML.
 
-Reset generated crawl state and output:
+Reset default `out/` snapshots and Crawlee `storage/` state:
 
 ```bash
 make clean
@@ -145,19 +124,8 @@ make clean
 
 ## Static serving
 
-The included serving stack uses:
-
-- `Dockerfile.spa`
-- `compose.yaml`
-- `Caddyfile`
-
-Commands:
-
-```bash
-make start-spa
-make stop-spa
-make restart-spa
-```
+After a crawl, run `make start-spa` and open `http://127.0.0.1:8080`. The image contains a copy of
+`out/`. Run `make restart-spa` to rebuild it after a new crawl, or `make stop-spa` to stop it.
 
 `Caddyfile` imports `/srv/redirects.caddy`, normalizes non-GET/HEAD methods with `303`, and maps
 page, asset, and query-variant paths to the generated files.
@@ -167,8 +135,7 @@ page, asset, and query-variant paths to the generated files.
 - Crawling is heuristic; hidden routes can be missed
 - Authenticated crawls should use low concurrency
 - Some streaming, dynamic, or auth-protected assets cannot be captured reliably
-- Redirect rules include only redirects observed during crawl
-- Many transient 404s and failed asset requests are normal for SPAs
+- Check the exported pages and assets you need; a crawl can finish with failed requests
 
 ## Ethics and legality
 
@@ -176,18 +143,17 @@ Only crawl content that you are authorized to access, store, and redistribute.
 
 ## Development
 
-Requires Make, Bun, `lefthook`, `actionlint`, `shellcheck`, and `cog`.
+Requires Make, Bun, `lefthook`, `actionlint`, and `shellcheck`, plus Docker with Docker Compose v2
+for `make check-config`.
 
 ```bash
 make install-deps
-lefthook install
 make check
 ```
 
-Run `make check-fix` to apply supported fixes before the full check. For static checks only, use
-`make check-static` or `make check-static-fix`.
-
-`make check-config` requires Docker to validate `compose.yaml` and `Caddyfile`.
+Run `make check-static` to skip the vulnerability audit, Docker config check, and tests. Append
+`-fix` to either target to apply fixes first. For optional Git hooks, install Cocogitto (`cog`) and
+run `lefthook install`.
 
 ## License
 

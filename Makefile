@@ -30,7 +30,7 @@ check-deps:
 
 .PHONY: check-vulns
 check-vulns:
-	uv tool run --python '>=3.13' --exclude-newer 3d --no-build 'pysentry-rs>=0.5.1' .
+	uv run --locked pysentry-rs .
 
 .PHONY: check-config
 check-config:

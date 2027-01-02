@@ -14,7 +14,6 @@ from spa_crawler.cli import (
     clean_include_exclude_links,
     clean_login_options,
     clean_max_confidence_for_not_export,
-    is_cli_param_error,
     validate_runtime_mode,
 )
 from spa_crawler.config import CrawlConfig
@@ -63,11 +62,7 @@ def main(
     out_dir: Annotated[
         Path,
         typer.Option(
-            writable=True,
-            help=(
-                "Output directory. If changed, it must also be updated "
-                "in the Dockerfile, Makefile, and .gitignore."
-            ),
+            writable=True, help="Write snapshots here. The bundled site and make clean use out/."
         ),
     ] = Path("out"),
     typing_delay: Annotated[
@@ -274,6 +269,4 @@ if __name__ == "__main__":
     try:
         typer.run(main)
     except Exception as e:
-        if is_cli_param_error(e):
-            raise
         raise SystemExit(f"Fatal error: {e!r}") from e
